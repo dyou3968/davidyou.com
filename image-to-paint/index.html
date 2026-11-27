@@ -1,0 +1,2071 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Image to Paint — David You</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M18.5 2.5a2.1 2.1 0 0 1 3 3L10 17l-4 1 1-4L18.5 2.5z' fill='%233b82f6'/%3E%3C/svg%3E" />
+  <meta name="description" content="Insert any image and watch a virtual paintbrush recreate it stroke-by-stroke in real time via text-to-code brush instructions." />
+  <style>
+    :root {
+      --bg: #0f1218;
+      --panel: #171b24;
+      --panel-2: #1e2430;
+      --border: #2a3140;
+      --text: #e8edf5;
+      --muted: #93a0b4;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --green: #10b981;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .home-link {
+      font-size: 12px;
+      color: var(--muted);
+      text-decoration: none;
+      padding: 4px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+    }
+    .home-link:hover { color: var(--text); border-color: #3d475d; }
+    .brand h1 {
+      font-size: 16px;
+      margin: 0;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .badge {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: #252c3a;
+      color: var(--muted);
+      border: 1px solid var(--border);
+    }
+    .badge.running { background: rgba(59, 130, 246, 0.16); color: #93c5fd; border-color: rgba(59, 130, 246, 0.45); }
+    .badge.complete { background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border-color: rgba(16, 185, 129, 0.45); }
+    .badge.paused { background: rgba(245, 158, 11, 0.16); color: #fcd34d; border-color: rgba(245, 158, 11, 0.45); }
+    .badge.error { background: rgba(239, 68, 68, 0.16); color: #fca5a5; border-color: rgba(239, 68, 68, 0.45); }
+
+    .metrics-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .chip {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 8px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .chip strong { color: var(--text); }
+
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+    }
+    button:hover:not(:disabled) { background: #293142; border-color: #3d475d; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.primary {
+      background: var(--accent);
+      border-color: #60a5fa;
+      color: #fff;
+    }
+    button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+    button.danger {
+      border-color: rgba(239, 68, 68, 0.45);
+      color: #fca5a5;
+    }
+    button.active {
+      background: var(--accent);
+      border-color: #60a5fa;
+      color: #fff;
+    }
+
+    .layout {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 310px 1fr;
+      min-height: 0;
+    }
+    @media (max-width: 980px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+
+    aside {
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      overflow-y: auto;
+    }
+    .section-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin: 0 0 8px 0;
+    }
+
+    .dropzone {
+      border: 1.5px dashed #3a455a;
+      border-radius: 12px;
+      padding: 14px;
+      text-align: center;
+      background: rgba(30, 36, 48, 0.55);
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .dropzone.dragover {
+      border-color: var(--accent);
+      background: rgba(59, 130, 246, 0.12);
+    }
+    .dropzone p {
+      margin: 4px 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .dropzone .cta {
+      color: #93c5fd;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    #target-preview {
+      width: 100%;
+      max-height: 150px;
+      object-fit: contain;
+      border-radius: 8px;
+      margin-top: 10px;
+      background: #0b0d12;
+      display: none;
+    }
+    .sample-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .sample-row button {
+      font-size: 12px;
+      padding: 6px 8px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-bottom: 10px;
+    }
+    .field label {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+    }
+    .field label span {
+      color: var(--text);
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+    select, input[type="text"], input[type="password"] {
+      width: 100%;
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 13px;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: var(--accent);
+    }
+    .hint {
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.35;
+    }
+    .error-banner {
+      display: none;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.45);
+      color: #fecaca;
+      font-size: 12px;
+      line-height: 1.4;
+    }
+
+    main {
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      overflow-y: auto;
+    }
+    .stage-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .view-modes { display: flex; gap: 6px; }
+    .view-modes button { padding: 5px 10px; font-size: 12px; }
+
+    .stage-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      align-items: start;
+    }
+    .stage-grid.single { grid-template-columns: 1fr; }
+    .stage-grid.triple { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    @media (max-width: 1180px) {
+      .stage-grid.triple { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 780px) {
+      .stage-grid, .stage-grid.triple { grid-template-columns: 1fr; }
+    }
+
+    .panel-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .panel-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .frame-box {
+      position: relative;
+      background: #0c0e13;
+      border: 1px solid #262d3b;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 260px;
+      overflow: hidden;
+    }
+    .frame-box img, .frame-box canvas {
+      max-width: 100%;
+      height: auto;
+      display: block;
+    }
+    .placeholder-msg {
+      color: var(--muted);
+      font-size: 13px;
+      padding: 28px;
+      text-align: center;
+    }
+    .canvas-wrap {
+      position: relative;
+      display: inline-block;
+      line-height: 0;
+      background: #ffffff;
+    }
+    #live-canvas {
+      display: block;
+      max-width: 100%;
+      height: auto;
+    }
+    #brush-cursor {
+      position: absolute;
+      pointer-events: none;
+      display: none;
+      transform: translate(-50%, -50%);
+      z-index: 5;
+    }
+    #brush-cursor-ring {
+      border-radius: 50%;
+      border: 2px solid rgba(15, 23, 42, 0.9);
+      box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.9);
+    }
+    #brush-cursor-tip {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 22px;
+      height: 22px;
+      transform: translate(-4px, -18px);
+      filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.55));
+    }
+
+    .hud {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 12px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .hud-items {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+    }
+    .swatch {
+      display: inline-block;
+      width: 14px;
+      height: 14px;
+      border-radius: 4px;
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      vertical-align: middle;
+      margin-right: 4px;
+    }
+    .progress-track {
+      width: 180px;
+      height: 6px;
+      background: var(--panel-2);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #3b82f6, #10b981);
+      transition: width 0.12s linear;
+    }
+
+    .code-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .code-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .code-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .code-actions button { padding: 5px 10px; font-size: 12px; }
+    #active-cmd-banner {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: #93c5fd;
+      background: #101520;
+      border: 1px solid #243047;
+      border-radius: 6px;
+      padding: 5px 10px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #code-editor {
+      width: 100%;
+      min-height: 150px;
+      resize: vertical;
+      background: #0d1017;
+      color: #d8e1ee;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <a class="home-link" href="/">&larr; davidyou.com</a>
+      <h1>Image to Paint</h1>
+      <span id="status-badge" class="badge">Ready</span>
+    </div>
+
+    <div class="metrics-bar">
+      <div class="chip">Round <strong id="metric-round">0 / 0</strong></div>
+      <div class="chip">Similarity <strong id="metric-similarity">--</strong></div>
+      <div class="chip">PSNR <strong id="metric-psnr">--</strong></div>
+      <div class="chip">Strokes <strong id="metric-strokes">0</strong></div>
+    </div>
+
+    <div class="header-actions">
+      <button id="start-btn" class="primary" type="button" disabled>Paint Image</button>
+      <button id="pause-btn" type="button" disabled>Pause</button>
+      <button id="stop-btn" class="danger" type="button" disabled>Stop</button>
+      <button id="clear-btn" type="button">Clear</button>
+      <button id="download-png-btn" type="button">Save PNG</button>
+      <button id="download-brush-btn" type="button">Save .brush</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside>
+      <div>
+        <div class="section-title">1. Insert Target Image</div>
+        <div id="dropzone" class="dropzone" tabindex="0">
+          <input id="image-upload" type="file" accept="image/*" hidden />
+          <div class="cta">Drop image, click to upload, or paste</div>
+          <p>PNG, JPG, or WebP — runs 100% in your browser</p>
+          <img id="target-preview" alt="Target preview" />
+        </div>
+        <div class="sample-row">
+          <button id="sample-sunset-btn" type="button">Sample: Sunset</button>
+          <button id="sample-geometric-btn" type="button">Sample: Bauhaus</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-title">2. Painter Configuration</div>
+        <div class="field">
+          <label for="planner-select">Planner</label>
+          <select id="planner-select">
+            <option value="greedy">Greedy Coarse-to-Fine (In-Browser, Free)</option>
+            <option value="gemini">Gemini AI Vision (BYO API Key)</option>
+          </select>
+          <div id="planner-hint" class="hint">Greedy runs locally in your browser with zero setup.</div>
+        </div>
+
+        <div id="gemini-options" style="display: none;">
+          <div class="field">
+            <label for="model-select">Gemini Model</label>
+            <select id="model-select">
+              <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
+              <option value="gemini-4-neon">gemini-4-neon</option>
+              <option value="gemini-4-argon">gemini-4-argon</option>
+              <option value="gemini-4-carbon">gemini-4-carbon</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="api-key-input">GEMINI_API_KEY (kept in memory only)</label>
+            <input id="api-key-input" type="password" autocomplete="off" placeholder="AIza..." />
+          </div>
+          <div class="field">
+            <label for="style-input">Artistic Style (optional)</label>
+            <input id="style-input" type="text" placeholder="e.g. impressionist oil, bold impasto" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="rounds-input">Painting Rounds <span id="rounds-val">5</span></label>
+          <input id="rounds-input" type="range" min="1" max="10" value="5" />
+        </div>
+
+        <div class="field">
+          <label for="commands-input">Commands / Round <span id="commands-val">45</span></label>
+          <input id="commands-input" type="range" min="15" max="120" step="5" value="45" />
+        </div>
+
+        <div class="field">
+          <label for="speed-select">Brush Animation Speed</label>
+          <select id="speed-select">
+            <option value="slow">Slow (Watch every brushstroke)</option>
+            <option value="normal">Normal</option>
+            <option value="fast" selected>Fast (Default)</option>
+            <option value="instant">Instant (Batch per round)</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="error-banner" class="error-banner"></div>
+    </aside>
+
+    <main>
+      <div class="stage-toolbar">
+        <div class="view-modes">
+          <button type="button" data-view="split" class="active">Side-by-Side</button>
+          <button type="button" data-view="canvas">Canvas Only</button>
+          <button type="button" data-view="triple">Compare + Heatmap</button>
+        </div>
+        <div id="worst-regions-label" class="hint"></div>
+      </div>
+
+      <div id="stage-grid" class="stage-grid">
+        <div id="target-panel" class="panel-card">
+          <div class="panel-header">
+            <span>Target Image</span>
+            <span id="target-dims">--</span>
+          </div>
+          <div class="frame-box">
+            <div id="target-placeholder" class="placeholder-msg">Insert an image on the left to begin painting.</div>
+            <img id="stage-target" alt="Target" style="display: none;" />
+          </div>
+        </div>
+
+        <div id="canvas-panel" class="panel-card">
+          <div class="panel-header">
+            <span>Virtual Paintbrush Canvas (Live)</span>
+            <span id="canvas-dims">640 x 480</span>
+          </div>
+          <div class="frame-box">
+            <div class="canvas-wrap">
+              <canvas id="live-canvas" width="640" height="480"></canvas>
+              <div id="brush-cursor">
+                <div id="brush-cursor-ring"></div>
+                <svg id="brush-cursor-tip" viewBox="0 0 24 24" fill="none">
+                  <path d="M18.5 2.5a2.1 2.1 0 0 1 3 3L10 17l-4 1 1-4L18.5 2.5z" fill="#f8fafc" stroke="#0f172a" stroke-width="1.6"/>
+                </svg>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="diff-panel" class="panel-card" style="display: none;">
+          <div class="panel-header">
+            <span>Error Heatmap (3x3)</span>
+            <span>Bright = High Error</span>
+          </div>
+          <div class="frame-box">
+            <div id="diff-placeholder" class="placeholder-msg">Heatmap updates after each round.</div>
+            <canvas id="diff-canvas" width="640" height="480" style="display: none;"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud">
+        <div class="hud-items">
+          <span><span id="hud-swatch" class="swatch" style="background:#000000;"></span><strong id="hud-color">#000000</strong></span>
+          <span>Style: <strong id="hud-style">round</strong></span>
+          <span>Size: <strong id="hud-size">16px</strong></span>
+          <span>Opacity: <strong id="hud-opacity">100%</strong></span>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span id="progress-label">Idle</span>
+          <div class="progress-track"><div id="round-progress" class="progress-fill"></div></div>
+        </div>
+      </div>
+
+      <div class="code-card">
+        <div class="code-toolbar">
+          <div class="section-title" style="margin:0;">Text-to-Code Brush Output (.brush / .json)</div>
+          <div class="code-actions">
+            <button id="load-example-btn" type="button">Load Example (.brush)</button>
+            <button id="replay-code-btn" class="primary" type="button">Replay Code Live</button>
+            <button id="copy-code-btn" type="button">Copy</button>
+          </div>
+        </div>
+        <div id="active-cmd-banner">Active command: (waiting)</div>
+        <textarea id="code-editor" spellcheck="false" placeholder="Generated .brush commands appear here live. You can also paste any .brush or .json output and click Replay Code Live."></textarea>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (() => {
+      const SPEED_PX_PER_FRAME = {
+        slow: 5,
+        normal: 14,
+        fast: 38,
+        instant: 99999,
+      };
+
+      const GRID_NAMES = [
+        ["top-left", "top-center", "top-right"],
+        ["mid-left", "center", "mid-right"],
+        ["bottom-left", "bottom-center", "bottom-right"],
+      ];
+
+      const SUNSET_EXAMPLE_BRUSH = `# critique: Initial blank canvas; paint a warm sunset over layered rolling hills and water reflections.
+# plan: Fill sky base, blend horizon glow, draw sun disc, layer distant mountains and foreground hills, add water shimmer.
+
+fill_bg("#1B2845")
+
+color("#3D3B6E")
+brush(size=160, opacity=0.80, style="soft")
+stroke((0.000, 0.240), (0.500, 0.250), (1.000, 0.240))
+
+color("#C85A53")
+brush(size=140, opacity=0.82, style="soft")
+stroke((0.000, 0.390), (0.500, 0.400), (1.000, 0.390))
+
+color("#F4A261")
+brush(size=120, opacity=0.88, style="soft")
+stroke((0.000, 0.500), (0.500, 0.510), (1.000, 0.500))
+
+color("#FFE082")
+brush(size=96, opacity=0.95, style="soft")
+dab(0.520, 0.430)
+color("#FFF8D6")
+brush(size=60, opacity=1.00, style="round")
+dab(0.520, 0.430)
+
+color("#4A3B5C")
+brush(size=64, opacity=0.95, style="round")
+bezier((0.000, 0.580), (0.280, 0.480), (0.620, 0.570))
+bezier((0.520, 0.560), (0.780, 0.460), (1.000, 0.560))
+stroke((0.000, 0.610), (0.500, 0.610), (1.000, 0.610))
+
+color("#243B55")
+brush(size=140, opacity=0.95, style="flat")
+stroke((0.000, 0.720), (0.500, 0.720), (1.000, 0.720))
+stroke((0.000, 0.850), (0.500, 0.850), (1.000, 0.850))
+
+color("#F7B267")
+brush(size=18, opacity=0.65, style="flat")
+stroke((0.460, 0.660), (0.580, 0.660))
+stroke((0.440, 0.710), (0.600, 0.710))
+stroke((0.480, 0.760), (0.560, 0.760))
+
+color("#17222D")
+brush(size=80, opacity=1.00, style="round")
+bezier((0.000, 0.720), (0.180, 0.630), (0.400, 0.860))
+stroke((0.000, 0.880), (0.220, 0.900), (0.420, 0.960))
+bezier((0.640, 0.880), (0.840, 0.650), (1.000, 0.740))
+stroke((0.680, 0.920), (0.860, 0.900), (1.000, 0.900))
+`;
+
+      const GEMINI_SYSTEM_INSTRUCTION = `You are a master painter writing virtual paintbrush code to recreate a target image on a digital canvas.
+
+COORDINATE SYSTEM & BRUSH DSL:
+- Coordinates are normalized in [0.0, 1.0]: (0.0, 0.0) is top-left, (1.0, 1.0) is bottom-right.
+- Commands are flat JSON objects in \`commands\`:
+  - {"op": "fill_bg", "color": "#RRGGBB"} — flood-fill entire canvas (best used as first command of Round 1).
+  - {"op": "set_color", "color": "#RRGGBB"} — select active paint hex color.
+  - {"op": "set_brush", "size": <1..200>, "opacity": <0.05..1.0>, "style": "round"|"soft"|"flat"|"airbrush"|"eraser"} — configure brush tip (size is relative to an 800px wide canvas).
+  - {"op": "stroke", "points": [{"x": ..., "y": ...}, ...]} — drag virtual paintbrush smoothly through 2+ points.
+  - {"op": "bezier", "points": [{"x": ..., "y": ...}, ...]} — smooth quadratic (3 pts) or cubic (4 pts) curved brushstroke.
+  - {"op": "dab", "x": ..., "y": ...} — single circular paint stamp at (x, y).
+
+PAINTERLY STRATEGY:
+- Round 1: Lay down background color (\`fill_bg\`) and large blocking shapes/gradients (\`size\` 45-140, \`soft\` or \`flat\` brushes).
+- Middle rounds: Build mid-tone masses, silhouettes, shadows, and main forms (\`size\` 14-48).
+- Final rounds: Add crisp highlights, edges, fine details, and local corrections (\`size\` 3-16, \`round\` or \`soft\`).
+- Always match colors directly from the target image.
+- Group consecutive strokes that share a color/brush so you don't waste command budget on redundant \`set_color\`/\`set_brush\` calls.
+- Respect the max command count strictly. Return valid JSON matching the schema.`;
+
+      const BRUSH_PROGRAM_JSON_SCHEMA = {
+        type: "object",
+        properties: {
+          critique: { type: "string" },
+          plan: { type: "string" },
+          commands: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                op: { type: "string", enum: ["fill_bg", "set_color", "set_brush", "stroke", "bezier", "dab"] },
+                color: { type: ["string", "null"] },
+                size: { type: ["number", "null"] },
+                opacity: { type: ["number", "null"] },
+                style: { type: ["string", "null"], enum: ["round", "soft", "flat", "airbrush", "eraser", null] },
+                points: {
+                  type: ["array", "null"],
+                  items: {
+                    type: "object",
+                    properties: {
+                      x: { type: "number" },
+                      y: { type: "number" },
+                    },
+                    required: ["x", "y"],
+                  },
+                },
+                x: { type: ["number", "null"] },
+                y: { type: ["number", "null"] },
+              },
+              required: ["op"],
+            },
+          },
+        },
+        required: ["critique", "plan", "commands"],
+      };
+
+      const canvas = document.getElementById("live-canvas");
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      const diffCanvas = document.getElementById("diff-canvas");
+      const diffCtx = diffCanvas.getContext("2d");
+      const targetCanvas = document.createElement("canvas");
+      const targetCtx = targetCanvas.getContext("2d", { willReadFrequently: true });
+
+      const brushCursor = document.getElementById("brush-cursor");
+      const brushCursorRing = document.getElementById("brush-cursor-ring");
+
+      const statusBadge = document.getElementById("status-badge");
+      const metricRound = document.getElementById("metric-round");
+      const metricSimilarity = document.getElementById("metric-similarity");
+      const metricPsnr = document.getElementById("metric-psnr");
+      const metricStrokes = document.getElementById("metric-strokes");
+
+      const startBtn = document.getElementById("start-btn");
+      const pauseBtn = document.getElementById("pause-btn");
+      const stopBtn = document.getElementById("stop-btn");
+      const clearBtn = document.getElementById("clear-btn");
+      const downloadPngBtn = document.getElementById("download-png-btn");
+      const downloadBrushBtn = document.getElementById("download-brush-btn");
+
+      const dropzone = document.getElementById("dropzone");
+      const imageUpload = document.getElementById("image-upload");
+      const targetPreview = document.getElementById("target-preview");
+      const sampleSunsetBtn = document.getElementById("sample-sunset-btn");
+      const sampleGeometricBtn = document.getElementById("sample-geometric-btn");
+
+      const plannerSelect = document.getElementById("planner-select");
+      const plannerHint = document.getElementById("planner-hint");
+      const geminiOptions = document.getElementById("gemini-options");
+      const modelSelect = document.getElementById("model-select");
+      const apiKeyInput = document.getElementById("api-key-input");
+      const styleInput = document.getElementById("style-input");
+      const roundsInput = document.getElementById("rounds-input");
+      const roundsVal = document.getElementById("rounds-val");
+      const commandsInput = document.getElementById("commands-input");
+      const commandsVal = document.getElementById("commands-val");
+      const speedSelect = document.getElementById("speed-select");
+      const errorBanner = document.getElementById("error-banner");
+
+      const stageGrid = document.getElementById("stage-grid");
+      const targetPanel = document.getElementById("target-panel");
+      const diffPanel = document.getElementById("diff-panel");
+      const viewModeBtns = document.querySelectorAll(".view-modes button[data-view]");
+      const stageTarget = document.getElementById("stage-target");
+      const targetPlaceholder = document.getElementById("target-placeholder");
+      const diffPlaceholder = document.getElementById("diff-placeholder");
+      const targetDims = document.getElementById("target-dims");
+      const canvasDims = document.getElementById("canvas-dims");
+      const worstRegionsLabel = document.getElementById("worst-regions-label");
+
+      const hudSwatch = document.getElementById("hud-swatch");
+      const hudColor = document.getElementById("hud-color");
+      const hudStyle = document.getElementById("hud-style");
+      const hudSize = document.getElementById("hud-size");
+      const hudOpacity = document.getElementById("hud-opacity");
+      const progressLabel = document.getElementById("progress-label");
+      const roundProgress = document.getElementById("round-progress");
+
+      const codeEditor = document.getElementById("code-editor");
+      const activeCmdBanner = document.getElementById("active-cmd-banner");
+      const loadExampleBtn = document.getElementById("load-example-btn");
+      const replayCodeBtn = document.getElementById("replay-code-btn");
+      const copyCodeBtn = document.getElementById("copy-code-btn");
+
+      const app = {
+        targetImage: null,
+        targetWidth: 640,
+        targetHeight: 480,
+        running: false,
+        paused: false,
+        aborted: false,
+        pauseWaiters: [],
+        strokeCount: 0,
+        brush: {
+          color: "#000000",
+          size: 16,
+          opacity: 1.0,
+          style: "round",
+          rngState: 1337,
+        },
+      };
+
+      function clamp01(v) {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return 0;
+        return Math.max(0, Math.min(1, n));
+      }
+
+      function normalizeHex(color) {
+        const raw = String(color || "").trim();
+        const m = /^#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.exec(raw);
+        if (!m) throw new Error(`Invalid hex color: ${color}`);
+        let digits = m[1];
+        if (digits.length === 3) {
+          digits = digits.split("").map((c) => c + c).join("");
+        }
+        return `#${digits.toUpperCase()}`;
+      }
+
+      function rgbToHex(r, g, b) {
+        const toHex = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");
+        return `#${toHex(r)}${toHex(g)}${toHex(b)}`.toUpperCase();
+      }
+
+      function hexToRgb(hex) {
+        const clean = hex.replace("#", "");
+        return {
+          r: parseInt(clean.slice(0, 2), 16) || 0,
+          g: parseInt(clean.slice(2, 4), 16) || 0,
+          b: parseInt(clean.slice(4, 6), 16) || 0,
+        };
+      }
+
+      function fitDimensions(origW, origH, maxW = 640, maxH = 480) {
+        const ow = Math.max(1, Math.round(origW));
+        const oh = Math.max(1, Math.round(origH));
+        const scale = Math.min(maxW / ow, maxH / oh, 1.0);
+        let w = Math.max(160, Math.round(ow * scale));
+        let h = Math.max(160, Math.round(oh * scale));
+        w = Math.min(maxW, Math.max(160, w - (w % 2)));
+        h = Math.min(maxH, Math.max(160, h - (h % 2)));
+        return [w, h];
+      }
+
+      function nextRand() {
+        app.brush.rngState = (app.brush.rngState * 1664525 + 1013904223) >>> 0;
+        return app.brush.rngState / 4294967296;
+      }
+
+      function setStatus(label, kind = "") {
+        statusBadge.textContent = label;
+        statusBadge.className = "badge" + (kind ? " " + kind : "");
+      }
+
+      function showError(msg) {
+        errorBanner.textContent = msg;
+        errorBanner.style.display = "block";
+      }
+
+      function clearError() {
+        errorBanner.textContent = "";
+        errorBanner.style.display = "none";
+      }
+
+      function syncBrushHud() {
+        hudSwatch.style.background = app.brush.color;
+        hudColor.textContent = app.brush.color;
+        hudStyle.textContent = app.brush.style;
+        hudSize.textContent = `${Math.round(app.brush.size)}px`;
+        hudOpacity.textContent = `${Math.round(app.brush.opacity * 100)}%`;
+      }
+
+      function updateCursor(xPx, yPx, visible = true) {
+        if (!visible) {
+          brushCursor.style.display = "none";
+          return;
+        }
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = rect.width / canvas.width;
+        const scaleY = rect.height / canvas.height;
+        const ringPx = Math.max(6, app.brush.size * scaleX);
+        brushCursor.style.display = "block";
+        brushCursor.style.left = `${xPx * scaleX}px`;
+        brushCursor.style.top = `${yPx * scaleY}px`;
+        brushCursorRing.style.width = `${ringPx}px`;
+        brushCursorRing.style.height = `${ringPx}px`;
+        brushCursorRing.style.borderColor = app.brush.color;
+      }
+
+      function resizeCanvases(w, h) {
+        canvas.width = w;
+        canvas.height = h;
+        diffCanvas.width = w;
+        diffCanvas.height = h;
+        targetCanvas.width = w;
+        targetCanvas.height = h;
+        canvasDims.textContent = `${w} x ${h}`;
+        clearCanvas();
+      }
+
+      function clearCanvas(hex = "#FFFFFF") {
+        ctx.save();
+        ctx.globalAlpha = 1.0;
+        ctx.fillStyle = hex;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.restore();
+        if (hex === "#FFFFFF") {
+          app.strokeCount = 0;
+          metricStrokes.textContent = "0";
+        }
+      }
+
+      function stamp(x, y, angle) {
+        const scale = canvas.width / 800.0;
+        const pxSize = Math.max(1.0, app.brush.size * scale);
+        const radius = Math.max(0.5, pxSize / 2);
+        const isEraser = app.brush.style === "eraser";
+        const rgb = hexToRgb(isEraser ? "#FFFFFF" : app.brush.color);
+        const colorStr = `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})`;
+
+        ctx.save();
+        if (app.brush.style === "round" || isEraser) {
+          ctx.globalAlpha = isEraser ? 1.0 : app.brush.opacity;
+          ctx.fillStyle = colorStr;
+          ctx.beginPath();
+          ctx.arc(x, y, radius, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (app.brush.style === "soft") {
+          const grad = ctx.createRadialGradient(x, y, 0, x, y, radius);
+          grad.addColorStop(0.0, `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${app.brush.opacity})`);
+          grad.addColorStop(0.55, `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${app.brush.opacity * 0.55})`);
+          grad.addColorStop(1.0, `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 0)`);
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(x, y, radius, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (app.brush.style === "flat") {
+          ctx.translate(x, y);
+          ctx.rotate(angle + Math.PI / 6);
+          ctx.globalAlpha = app.brush.opacity;
+          ctx.fillStyle = colorStr;
+          const bw = pxSize * 1.15;
+          const bh = Math.max(2, pxSize * 0.38);
+          ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
+        } else if (app.brush.style === "airbrush") {
+          const count = Math.max(10, Math.round(pxSize * 1.1));
+          ctx.fillStyle = colorStr;
+          ctx.globalAlpha = Math.max(0.04, app.brush.opacity * 0.25);
+          for (let i = 0; i < count; i++) {
+            const theta = nextRand() * Math.PI * 2;
+            const r = Math.sqrt(nextRand()) * radius;
+            const px = x + Math.cos(theta) * r;
+            const py = y + Math.sin(theta) * r;
+            const dotR = Math.max(0.8, pxSize * 0.05);
+            ctx.beginPath();
+            ctx.arc(px, py, dotR, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+
+      function paintSegment(x0, y0, x1, y1) {
+        const dx = x1 - x0;
+        const dy = y1 - y0;
+        const dist = Math.hypot(dx, dy);
+        const angle = Math.atan2(dy, dx);
+        const scale = canvas.width / 800.0;
+        const pxSize = Math.max(1.0, app.brush.size * scale);
+        const step = Math.max(1.0, pxSize * (app.brush.style === "soft" ? 0.18 : 0.22));
+        const steps = Math.max(1, Math.ceil(dist / step));
+        for (let i = 1; i <= steps; i++) {
+          const t = i / steps;
+          stamp(x0 + dx * t, y0 + dy * t, angle);
+        }
+      }
+
+      function sampleBezier(points, steps = 20) {
+        if (points.length === 3) {
+          const [p0, p1, p2] = points;
+          const out = [];
+          for (let i = 0; i <= steps; i++) {
+            const t = i / steps;
+            const mt = 1 - t;
+            out.push({
+              x: mt * mt * p0.x + 2 * mt * t * p1.x + t * t * p2.x,
+              y: mt * mt * p0.y + 2 * mt * t * p1.y + t * t * p2.y,
+            });
+          }
+          return out;
+        }
+        if (points.length === 4) {
+          const [p0, p1, p2, p3] = points;
+          const out = [];
+          for (let i = 0; i <= steps; i++) {
+            const t = i / steps;
+            const mt = 1 - t;
+            const mt2 = mt * mt;
+            const t2 = t * t;
+            out.push({
+              x: mt2 * mt * p0.x + 3 * mt2 * t * p1.x + 3 * mt * t2 * p2.x + t2 * t * p3.x,
+              y: mt2 * mt * p0.y + 3 * mt2 * t * p1.y + 3 * mt * t2 * p2.y + t2 * t * p3.y,
+            });
+          }
+          return out;
+        }
+        return points;
+      }
+
+      // --- Visual Metrics & 3x3 Heatmap ---
+      function computeMetricsAndHeatmap() {
+        const w = canvas.width;
+        const h = canvas.height;
+        const tData = targetCtx.getImageData(0, 0, w, h).data;
+        const cData = ctx.getImageData(0, 0, w, h).data;
+        const heatImg = diffCtx.createImageData(w, h);
+        const hData = heatImg.data;
+
+        const rowBounds = [0, Math.floor(h / 3), Math.floor((2 * h) / 3), h];
+        const colBounds = [0, Math.floor(w / 3), Math.floor((2 * w) / 3), w];
+        const cellSum = new Float64Array(9);
+        const cellCount = new Int32Array(9);
+
+        let sumAbs = 0;
+        let sumSq = 0;
+        const totalChannels = w * h * 3;
+
+        for (let y = 0; y < h; y++) {
+          const gr = y < rowBounds[1] ? 0 : y < rowBounds[2] ? 1 : 2;
+          for (let x = 0; x < w; x++) {
+            const gc = x < colBounds[1] ? 0 : x < colBounds[2] ? 1 : 2;
+            const idx = (y * w + x) * 4;
+            const dr = Math.abs(tData[idx] - cData[idx]);
+            const dg = Math.abs(tData[idx + 1] - cData[idx + 1]);
+            const db = Math.abs(tData[idx + 2] - cData[idx + 2]);
+
+            sumAbs += dr + dg + db;
+            sumSq += dr * dr + dg * dg + db * db;
+
+            const cell = gr * 3 + gc;
+            cellSum[cell] += dr + dg + db;
+            cellCount[cell] += 3;
+
+            const v = Math.min(1.0, ((dr + dg + db) / 765.0) * 2.5);
+            const r = Math.max(0, Math.min(255, Math.round(Math.min(1, v * 2.2) * 255)));
+            const g = Math.max(0, Math.min(255, Math.round(Math.min(1, Math.max(0, (v - 0.35) * 2.0)) * 255)));
+            const b = Math.max(0, Math.min(255, Math.round(Math.min(1, v < 0.45 ? v * 1.4 : Math.max(0, (v - 0.72) * 3.5)) * 255)));
+            hData[idx] = r;
+            hData[idx + 1] = g;
+            hData[idx + 2] = b;
+            hData[idx + 3] = 255;
+          }
+        }
+
+        diffCtx.putImageData(heatImg, 0, 0);
+        diffCtx.save();
+        diffCtx.strokeStyle = "rgba(120, 120, 140, 0.75)";
+        diffCtx.lineWidth = 1;
+        for (const frac of [1 / 3, 2 / 3]) {
+          const lx = Math.round(w * frac) + 0.5;
+          const ly = Math.round(h * frac) + 0.5;
+          diffCtx.beginPath(); diffCtx.moveTo(lx, 0); diffCtx.lineTo(lx, h); diffCtx.stroke();
+          diffCtx.beginPath(); diffCtx.moveTo(0, ly); diffCtx.lineTo(w, ly); diffCtx.stroke();
+        }
+        diffCtx.restore();
+        diffCanvas.style.display = "block";
+        diffPlaceholder.style.display = "none";
+
+        const mae = sumAbs / totalChannels;
+        const rmse = Math.sqrt(sumSq / totalChannels);
+        const psnr = rmse < 1e-6 ? 100.0 : 20.0 * Math.log10(255.0 / rmse);
+        const similarityPct = Math.max(0.0, Math.min(100.0, 100.0 * (1.0 - mae / 255.0)));
+
+        const gridErrors = {};
+        const pairs = [];
+        for (let r = 0; r < 3; r++) {
+          for (let c = 0; c < 3; c++) {
+            const cell = r * 3 + c;
+            const errPct = cellCount[cell] > 0 ? Number(((cellSum[cell] / cellCount[cell]) / 255.0 * 100.0).toFixed(2)) : 0;
+            const name = GRID_NAMES[r][c];
+            gridErrors[name] = errPct;
+            pairs.push([name, errPct]);
+          }
+        }
+        pairs.sort((a, b) => b[1] - a[1]);
+        const worstRegions = pairs.slice(0, 3).map((p) => p[0]);
+
+        return {
+          mae: Number(mae.toFixed(3)),
+          rmse: Number(rmse.toFixed(3)),
+          psnr: Number(psnr.toFixed(3)),
+          similarity_pct: Number(similarityPct.toFixed(2)),
+          grid_errors: gridErrors,
+          worst_regions: worstRegions,
+        };
+      }
+
+      // --- Client-Side Greedy Coarse-to-Fine Planner ---
+      function sampleMedianBg(tData, w, h) {
+        const rs = [], gs = [], bs = [];
+        const pushPx = (x, y) => {
+          const i = (y * w + x) * 4;
+          rs.push(tData[i]); gs.push(tData[i + 1]); bs.push(tData[i + 2]);
+        };
+        for (let x = 0; x < w; x++) { pushPx(x, 0); pushPx(x, h - 1); }
+        for (let y = 0; y < h; y++) { pushPx(0, y); pushPx(w - 1, y); }
+        rs.sort((a, b) => a - b);
+        gs.sort((a, b) => a - b);
+        bs.sort((a, b) => a - b);
+        const mid = Math.floor(rs.length / 2);
+        return rgbToHex(rs[mid], gs[mid], bs[mid]);
+      }
+
+      function simulateStrokeOnBuffer(simCtx, w, h, points, colorHex, pxSize) {
+        const radius = Math.max(1, pxSize / 2);
+        simCtx.save();
+        simCtx.fillStyle = colorHex;
+        simCtx.globalAlpha = 1.0;
+        if (points.length === 1) {
+          simCtx.beginPath();
+          simCtx.arc(points[0].x * w, points[0].y * h, radius, 0, Math.PI * 2);
+          simCtx.fill();
+          simCtx.restore();
+          return;
+        }
+        for (let i = 1; i < points.length; i++) {
+          const x0 = points[i - 1].x * w;
+          const y0 = points[i - 1].y * h;
+          const x1 = points[i].x * w;
+          const y1 = points[i].y * h;
+          const dist = Math.hypot(x1 - x0, y1 - y0);
+          const steps = Math.max(1, Math.ceil(dist / Math.max(2.0, radius * 0.5)));
+          for (let s = 0; s <= steps; s++) {
+            const t = s / steps;
+            simCtx.beginPath();
+            simCtx.arc(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, radius, 0, Math.PI * 2);
+            simCtx.fill();
+          }
+        }
+        simCtx.restore();
+      }
+
+      function planGreedyRound(roundIdx, totalRounds, maxCommands) {
+        const w = canvas.width;
+        const h = canvas.height;
+        const tData = targetCtx.getImageData(0, 0, w, h).data;
+
+        const simCanvas = document.createElement("canvas");
+        simCanvas.width = w;
+        simCanvas.height = h;
+        const simCtx = simCanvas.getContext("2d", { willReadFrequently: true });
+        simCtx.drawImage(canvas, 0, 0);
+
+        // Luminance gradient
+        const gray = new Float32Array(w * h);
+        for (let i = 0; i < w * h; i++) {
+          const p = i * 4;
+          gray[i] = 0.299 * tData[p] + 0.587 * tData[p + 1] + 0.114 * tData[p + 2];
+        }
+        const gx = new Float32Array(w * h);
+        const gy = new Float32Array(w * h);
+        for (let y = 0; y < h; y++) {
+          const ym = Math.max(0, y - 1);
+          const yp = Math.min(h - 1, y + 1);
+          for (let x = 0; x < w; x++) {
+            const xm = Math.max(0, x - 1);
+            const xp = Math.min(w - 1, x + 1);
+            gx[y * w + x] = (gray[y * w + xp] - gray[y * w + xm]) * (xp === xm ? 1 : 0.5);
+            gy[y * w + x] = (gray[yp * w + x] - gray[ym * w + x]) * (yp === ym ? 1 : 0.5);
+          }
+        }
+
+        const commands = [];
+        if (roundIdx === 1) {
+          const bgHex = sampleMedianBg(tData, w, h);
+          commands.push({ op: "fill_bg", color: bgHex });
+          simCtx.fillStyle = bgHex;
+          simCtx.fillRect(0, 0, w, h);
+        }
+
+        const progress = (roundIdx - 1) / Math.max(1, totalRounds - 1);
+        const maxSize = Math.max(14.0, 68.0 * (1.0 - 0.65 * progress));
+        const minSize = Math.max(6.0, 26.0 * (1.0 - 0.72 * progress));
+        const scale = w / 800.0;
+        const gridStride = Math.max(4, Math.min(12, Math.floor(w / 64)));
+
+        let lastColor = null;
+        let lastSize = null;
+        let lastStyle = null;
+        const budgetStrokes = Math.max(1, Math.floor((maxCommands - commands.length) / 3));
+
+        for (let idx = 0; idx < budgetStrokes; idx++) {
+          const frac = idx / Math.max(1, budgetStrokes - 1);
+          const canonSize = Number((maxSize - (maxSize - minSize) * frac).toFixed(1));
+          const pxSize = Math.max(2.0, canonSize * scale);
+          const style = (roundIdx >= totalRounds || canonSize < 22.0) ? "round" : "soft";
+
+          const cData = simCtx.getImageData(0, 0, w, h).data;
+          let bestErr = -1;
+          let bestX = Math.floor(w / 2);
+          let bestY = Math.floor(h / 2);
+
+          for (let y = Math.floor(gridStride / 2); y < h; y += gridStride) {
+            for (let x = Math.floor(gridStride / 2); x < w; x += gridStride) {
+              const p = (y * w + x) * 4;
+              const dr = tData[p] - cData[p];
+              const dg = tData[p + 1] - cData[p + 1];
+              const db = tData[p + 2] - cData[p + 2];
+              const err = (dr * dr + dg * dg + db * db) / 3.0;
+              if (err > bestErr) {
+                bestErr = err;
+                bestX = x;
+                bestY = y;
+              }
+            }
+          }
+
+          if (bestErr < 18.0) break;
+
+          const patchR = Math.max(1, Math.floor(pxSize * 0.35));
+          let sr = 0, sg = 0, sb = 0, cnt = 0;
+          for (let py = Math.max(0, bestY - patchR); py <= Math.min(h - 1, bestY + patchR); py++) {
+            for (let px = Math.max(0, bestX - patchR); px <= Math.min(w - 1, bestX + patchR); px++) {
+              const p = (py * w + px) * 4;
+              sr += tData[p]; sg += tData[p + 1]; sb += tData[p + 2];
+              cnt++;
+            }
+          }
+          const colorHex = rgbToHex(sr / cnt, sg / cnt, sb / cnt);
+
+          const lengthPx = Math.max(pxSize * 1.4, Math.min(w, h) * 0.14 * (1.0 - 0.55 * progress));
+          let tx = -gy[bestY * w + bestX];
+          let ty = gx[bestY * w + bestX];
+          const norm = Math.hypot(tx, ty);
+          if (norm < 1e-3) {
+            const angle = (idx * 0.61803398875) * Math.PI;
+            tx = Math.cos(angle);
+            ty = Math.sin(angle);
+          } else {
+            tx /= norm;
+            ty /= norm;
+          }
+
+          const stepLen = Math.max(4.0, lengthPx / 3.0);
+          const cp = (bestY * w + bestX) * 4;
+          const tr0 = tData[cp], tg0 = tData[cp + 1], tb0 = tData[cp + 2];
+          const colorDist = (ix, iy) => {
+            const p = (iy * w + ix) * 4;
+            return Math.hypot(tData[p] - tr0, tData[p + 1] - tg0, tData[p + 2] - tb0);
+          };
+
+          const forwardPts = [];
+          let fx = bestX, fy = bestY, fcx = tx, fcy = ty;
+          for (let s = 0; s < 2; s++) {
+            const nx = Math.max(0, Math.min(w - 1, fx + fcx * stepLen));
+            const ny = Math.max(0, Math.min(h - 1, fy + fcy * stepLen));
+            const ix = Math.round(nx), iy = Math.round(ny);
+            if (colorDist(ix, iy) > 48.0) break;
+            forwardPts.push({ x: nx, y: ny });
+            fx = nx; fy = ny;
+            const ntx = -gy[iy * w + ix], nty = gx[iy * w + ix];
+            const nn = Math.hypot(ntx, nty);
+            if (nn > 1e-3 && (ntx * fcx + nty * fcy) > 0) {
+              fcx = ntx / nn; fcy = nty / nn;
+            }
+          }
+
+          const backwardPts = [];
+          let bx = bestX, by = bestY;
+          for (let s = 0; s < 2; s++) {
+            const nx = Math.max(0, Math.min(w - 1, bx - tx * stepLen));
+            const ny = Math.max(0, Math.min(h - 1, by - ty * stepLen));
+            const ix = Math.round(nx), iy = Math.round(ny);
+            if (colorDist(ix, iy) > 48.0) break;
+            backwardPts.push({ x: nx, y: ny });
+            bx = nx; by = ny;
+          }
+
+          const orderedPx = [...backwardPts.reverse(), { x: bestX, y: bestY }, ...forwardPts];
+          const normPts = orderedPx.map((p) => ({ x: clamp01(p.x / w), y: clamp01(p.y / h) }));
+
+          if (colorHex !== lastColor) {
+            commands.push({ op: "set_color", color: colorHex });
+            lastColor = colorHex;
+          }
+          if (lastSize !== canonSize || lastStyle !== style) {
+            commands.push({ op: "set_brush", size: canonSize, opacity: 0.92, style });
+            lastSize = canonSize;
+            lastStyle = style;
+          }
+          if (normPts.length === 1) {
+            commands.push({ op: "dab", x: normPts[0].x, y: normPts[0].y });
+          } else {
+            commands.push({ op: "stroke", points: normPts });
+          }
+
+          simulateStrokeOnBuffer(simCtx, w, h, normPts, colorHex, pxSize);
+          if (commands.length >= maxCommands - 2) break;
+        }
+
+        const strokeCount = commands.filter((c) => c.op === "stroke" || c.op === "dab").length;
+        return {
+          critique: `Greedy pass ${roundIdx}/${totalRounds} targeting highest L2 error regions.`,
+          plan: `Painted ${strokeCount} strokes at brush size ${minSize.toFixed(0)}-${maxSize.toFixed(0)}.`,
+          commands: commands.slice(0, maxCommands),
+        };
+      }
+
+      // --- Client-Side Gemini Interactions API Planner ---
+      function dataUrlToB64(dataUrl) {
+        return dataUrl.split(",", 2)[1] || "";
+      }
+
+      function extractInteractionOutputText(data) {
+        if (typeof data.output_text === "string" && data.output_text.trim()) {
+          return data.output_text;
+        }
+        const steps = Array.isArray(data.steps) ? data.steps : [];
+        let collected = "";
+        for (let i = steps.length - 1; i >= 0; i--) {
+          const step = steps[i];
+          if (step && step.type === "model_output" && Array.isArray(step.content)) {
+            const parts = step.content
+              .filter((c) => c && c.type === "text" && typeof c.text === "string")
+              .map((c) => c.text);
+            if (parts.length) {
+              collected = parts.join("") + collected;
+            }
+          } else if (collected) {
+            break;
+          }
+        }
+        return collected;
+      }
+
+      async function planGeminiRound(roundIdx, totalRounds, maxCommands, metrics, historySummary) {
+        const apiKey = apiKeyInput.value.trim();
+        if (!apiKey) {
+          throw new Error("Please enter your GEMINI_API_KEY in the sidebar, or switch Planner to Greedy (In-Browser, Free).");
+        }
+        const model = modelSelect.value || "gemini-4-hydrogen";
+        const stylePrompt = styleInput.value.trim();
+
+        const parts = [
+          `Painting Round ${roundIdx} of ${totalRounds}.`,
+          `Canvas aspect: ${canvas.width}x${canvas.height}.`,
+          `Emit at most ${maxCommands} commands in \`commands\`.`,
+        ];
+        if (stylePrompt) parts.push(`Artistic style guidance: ${stylePrompt}`);
+        if (metrics) {
+          parts.push(`Current similarity: ${metrics.similarity_pct.toFixed(2)}% | MAE: ${metrics.mae.toFixed(2)} | PSNR: ${metrics.psnr.toFixed(2)} dB.`);
+          parts.push(`Highest-error 3x3 regions: ${metrics.worst_regions.join(", ")}.`);
+          parts.push(`3x3 error map (%): ${JSON.stringify(metrics.grid_errors)}`);
+        }
+        if (historySummary) parts.push(`Previous rounds summary:\n${historySummary}`);
+        if (roundIdx === 1) {
+          parts.push("Image 1 is the TARGET image. The canvas starts blank white. Emit Round 1 blocking strokes starting with fill_bg and large color masses.");
+        } else {
+          parts.push("Image 1 is the TARGET image. Image 2 is the CURRENT painted canvas. Image 3 is the ERROR HEATMAP (bright yellow/orange = largest error; 3x3 grid lines shown). Focus strokes on highest-error regions.");
+        }
+
+        const input = [
+          { type: "text", text: parts.join("\n") },
+          { type: "image", data: dataUrlToB64(targetCanvas.toDataURL("image/png")), mime_type: "image/png" },
+        ];
+        if (roundIdx > 1) {
+          input.push({ type: "image", data: dataUrlToB64(canvas.toDataURL("image/png")), mime_type: "image/png" });
+          input.push({ type: "image", data: dataUrlToB64(diffCanvas.toDataURL("image/png")), mime_type: "image/png" });
+        }
+
+        const res = await fetch("https://generativelanguage.googleapis.com/v1/interactions", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey,
+          },
+          body: JSON.stringify({
+            model,
+            store: false,
+            system_instruction: GEMINI_SYSTEM_INSTRUCTION,
+            input,
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema: BRUSH_PROGRAM_JSON_SCHEMA,
+            },
+          }),
+        });
+
+        const data = await res.json();
+        if (!res.ok) {
+          const msg = data?.error?.message || data?.message || `Gemini API error (${res.status})`;
+          throw new Error(msg);
+        }
+
+        const rawText = extractInteractionOutputText(data);
+        if (!rawText) {
+          throw new Error("Gemini returned an empty response.");
+        }
+        const program = parseBrushScript(rawText);
+        if (program.commands.length > maxCommands) {
+          program.commands = program.commands.slice(0, maxCommands);
+        }
+        return program;
+      }
+
+      // --- Client-Side .brush & JSON Parser / Serializer (No eval) ---
+      function validateCommand(raw) {
+        const op = raw.op;
+        if (!["fill_bg", "set_color", "set_brush", "stroke", "bezier", "dab"].includes(op)) {
+          throw new Error(`Unsupported op: ${op}`);
+        }
+        const cmd = { op };
+        if (op === "fill_bg" || op === "set_color") {
+          cmd.color = normalizeHex(raw.color);
+          return cmd;
+        }
+        if (op === "set_brush") {
+          if (raw.size != null) cmd.size = Math.max(1, Math.min(200, Number(raw.size)));
+          if (raw.opacity != null) cmd.opacity = Math.max(0.05, Math.min(1, Number(raw.opacity)));
+          if (raw.style != null) {
+            if (!["round", "soft", "flat", "airbrush", "eraser"].includes(raw.style)) {
+              throw new Error(`Invalid brush style: ${raw.style}`);
+            }
+            cmd.style = raw.style;
+          }
+          if (cmd.size == null && cmd.opacity == null && cmd.style == null) {
+            throw new Error("set_brush requires size, opacity, or style");
+          }
+          return cmd;
+        }
+        if (op === "stroke" || op === "bezier") {
+          const pts = (raw.points || []).map((p) => ({ x: clamp01(p.x), y: clamp01(p.y) }));
+          if (pts.length < 2) throw new Error(`${op} requires at least 2 points`);
+          cmd.points = pts;
+          return cmd;
+        }
+        if (op === "dab") {
+          if (raw.x == null || raw.y == null) throw new Error("dab requires x and y");
+          cmd.x = clamp01(raw.x);
+          cmd.y = clamp01(raw.y);
+          return cmd;
+        }
+        return cmd;
+      }
+
+      function stripCodeFence(text) {
+        const trimmed = text.trim();
+        const m = /^```[a-zA-Z0-9_-]*\s*\n([\s\S]*?)\n```$/.exec(trimmed);
+        return m ? m[1].trim() : trimmed;
+      }
+
+      function splitArgs(argsStr) {
+        const parts = [];
+        let cur = "";
+        let depth = 0;
+        let quote = null;
+        for (let i = 0; i < argsStr.length; i++) {
+          const ch = argsStr[i];
+          if (quote) {
+            cur += ch;
+            if (ch === quote && argsStr[i - 1] !== "\\") quote = null;
+          } else if (ch === '"' || ch === "'") {
+            quote = ch;
+            cur += ch;
+          } else if (ch === "(" || ch === "[" || ch === "{") {
+            depth++;
+            cur += ch;
+          } else if (ch === ")" || ch === "]" || ch === "}") {
+            depth--;
+            cur += ch;
+          } else if (ch === "," && depth === 0) {
+            if (cur.trim()) parts.push(cur.trim());
+            cur = "";
+          } else {
+            cur += ch;
+          }
+        }
+        if (cur.trim()) parts.push(cur.trim());
+        return parts;
+      }
+
+      function unquoteStr(token) {
+        const t = token.trim();
+        if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
+          return t.slice(1, -1);
+        }
+        return t;
+      }
+
+      function parseTuplePoint(token) {
+        const m = /^\(\s*([-+]?\d*\.?\d+)\s*,\s*([-+]?\d*\.?\d+)\s*\)$/.exec(token.trim());
+        if (!m) throw new Error(`Invalid point tuple: ${token}`);
+        return { x: clamp01(parseFloat(m[1])), y: clamp01(parseFloat(m[2])) };
+      }
+
+      function parseBrushLine(line) {
+        const call = /^([a-zA-Z_][a-zA-Z0-9_]*)\((.*)\)$/.exec(line);
+        if (!call) throw new Error(`Invalid .brush syntax: ${line}`);
+        const fn = call[1];
+        const argTokens = splitArgs(call[2]);
+
+        if (fn === "fill_bg") {
+          const val = argTokens[0]?.includes("=") ? argTokens[0].split("=", 2)[1] : argTokens[0];
+          return validateCommand({ op: "fill_bg", color: unquoteStr(val) });
+        }
+        if (fn === "color" || fn === "set_color") {
+          const val = argTokens[0]?.includes("=") ? argTokens[0].split("=", 2)[1] : argTokens[0];
+          return validateCommand({ op: "set_color", color: unquoteStr(val) });
+        }
+        if (fn === "brush" || fn === "set_brush") {
+          const obj = { op: "set_brush" };
+          argTokens.forEach((tok, idx) => {
+            if (tok.includes("=")) {
+              const [k, v] = tok.split("=", 2).map((s) => s.trim());
+              if (k === "size") obj.size = parseFloat(v);
+              else if (k === "opacity") obj.opacity = parseFloat(v);
+              else if (k === "style") obj.style = unquoteStr(v);
+            } else if (idx === 0) obj.size = parseFloat(tok);
+            else if (idx === 1) obj.opacity = parseFloat(tok);
+            else if (idx === 2) obj.style = unquoteStr(tok);
+          });
+          return validateCommand(obj);
+        }
+        if (fn === "stroke" || fn === "bezier") {
+          const points = argTokens.map(parseTuplePoint);
+          return validateCommand({ op: fn, points });
+        }
+        if (fn === "dab") {
+          const getNum = (tok) => parseFloat(tok.includes("=") ? tok.split("=", 2)[1] : tok);
+          return validateCommand({ op: "dab", x: getNum(argTokens[0]), y: getNum(argTokens[1]) });
+        }
+        throw new Error(`Unknown .brush command: ${fn}`);
+      }
+
+      function parseBrushScript(text) {
+        const cleaned = stripCodeFence(text);
+        if (!cleaned) return { critique: "", plan: "", commands: [] };
+        if (cleaned.startsWith("{") || cleaned.startsWith("[")) {
+          const parsed = JSON.parse(cleaned);
+          if (Array.isArray(parsed)) {
+            return { critique: "", plan: "", commands: parsed.map(validateCommand) };
+          }
+          return {
+            critique: String(parsed.critique || ""),
+            plan: String(parsed.plan || ""),
+            commands: (parsed.commands || []).map(validateCommand),
+          };
+        }
+        const critiques = [];
+        const plans = [];
+        const commands = [];
+        for (const rawLine of cleaned.splitlines ? cleaned.splitlines() : cleaned.split(/\r?\n/)) {
+          const line = rawLine.trim();
+          if (!line) continue;
+          if (line.startsWith("#")) {
+            const comment = line.slice(1).trim();
+            if (comment.toLowerCase().startsWith("critique:")) critiques.push(comment.slice(9).trim());
+            else if (comment.toLowerCase().startsWith("plan:")) plans.push(comment.slice(5).trim());
+            continue;
+          }
+          commands.push(parseBrushLine(line));
+        }
+        return { critique: critiques.join(" "), plan: plans.join(" "), commands };
+      }
+
+      function toBrushScript(program, header = "") {
+        const lines = [];
+        if (header) {
+          for (const h of header.split(/\r?\n/)) lines.push(`# ${h}`);
+        }
+        if (program.critique) lines.push(`# critique: ${program.critique.trim()}`);
+        if (program.plan) lines.push(`# plan: ${program.plan.trim()}`);
+        if (lines.length) lines.push("");
+
+        for (const cmd of program.commands || []) {
+          if (cmd.op === "fill_bg") lines.push(`fill_bg("${cmd.color}")`);
+          else if (cmd.op === "set_color") lines.push(`color("${cmd.color}")`);
+          else if (cmd.op === "set_brush") {
+            const parts = [];
+            if (cmd.size != null) {
+              parts.push(`size=${Number.isInteger(cmd.size) ? cmd.size : cmd.size.toFixed(1)}`);
+            }
+            if (cmd.opacity != null) parts.push(`opacity=${cmd.opacity.toFixed(2)}`);
+            if (cmd.style != null) parts.push(`style="${cmd.style}"`);
+            lines.push(`brush(${parts.join(", ")})`);
+          } else if ((cmd.op === "stroke" || cmd.op === "bezier") && cmd.points) {
+            const pts = cmd.points.map((p) => `(${p.x.toFixed(3)}, ${p.y.toFixed(3)})`).join(", ");
+            lines.push(`${cmd.op}(${pts})`);
+          } else if (cmd.op === "dab" && cmd.x != null && cmd.y != null) {
+            lines.push(`dab(${cmd.x.toFixed(3)}, ${cmd.y.toFixed(3)})`);
+          }
+        }
+        return lines.join("\n") + (lines.length ? "\n" : "");
+      }
+
+      // --- 60 FPS Virtual Paintbrush Animator ---
+      function waitIfPaused() {
+        if (!app.paused || app.aborted) return Promise.resolve();
+        return new Promise((resolve) => app.pauseWaiters.push(resolve));
+      }
+
+      function resumeAllWaiters() {
+        while (app.pauseWaiters.length) {
+          const fn = app.pauseWaiters.shift();
+          fn();
+        }
+      }
+
+      function nextFrame() {
+        return new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+
+      function formatCmdBanner(cmd) {
+        if (cmd.op === "fill_bg") return `fill_bg("${cmd.color}")`;
+        if (cmd.op === "set_color") return `color("${cmd.color}")`;
+        if (cmd.op === "set_brush") return `brush(size=${cmd.size ?? "-"}, opacity=${cmd.opacity ?? "-"}, style="${cmd.style ?? "-"}")`;
+        if (cmd.op === "dab") return `dab(${cmd.x?.toFixed(3)}, ${cmd.y?.toFixed(3)})`;
+        if ((cmd.op === "stroke" || cmd.op === "bezier") && cmd.points) {
+          const pts = cmd.points.slice(0, 3).map((p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)})`).join(", ");
+          return `${cmd.op}(${pts}${cmd.points.length > 3 ? ", ..." : ""})`;
+        }
+        return cmd.op;
+      }
+
+      async function animateStroke(pxPts) {
+        if (!pxPts.length) return;
+        stamp(pxPts[0].x, pxPts[0].y, 0);
+        updateCursor(pxPts[0].x, pxPts[0].y, true);
+
+        if (speedSelect.value === "instant") {
+          for (let i = 1; i < pxPts.length; i++) {
+            paintSegment(pxPts[i - 1].x, pxPts[i - 1].y, pxPts[i].x, pxPts[i].y);
+          }
+          return;
+        }
+
+        for (let i = 1; i < pxPts.length; i++) {
+          if (app.aborted) return;
+          await waitIfPaused();
+          const x0 = pxPts[i - 1].x;
+          const y0 = pxPts[i - 1].y;
+          const x1 = pxPts[i].x;
+          const y1 = pxPts[i].y;
+          const dist = Math.hypot(x1 - x0, y1 - y0);
+          let traveled = 0;
+          let prevX = x0;
+          let prevY = y0;
+
+          while (traveled < dist) {
+            if (app.aborted) return;
+            await waitIfPaused();
+            const stepPx = SPEED_PX_PER_FRAME[speedSelect.value] || 18;
+            if (stepPx >= 9999) {
+              paintSegment(prevX, prevY, x1, y1);
+              updateCursor(x1, y1, true);
+              break;
+            }
+            traveled = Math.min(dist, traveled + stepPx);
+            const t = dist > 0 ? traveled / dist : 1;
+            const nx = x0 + (x1 - x0) * t;
+            const ny = y0 + (y1 - y0) * t;
+            paintSegment(prevX, prevY, nx, ny);
+            updateCursor(nx, ny, true);
+            prevX = nx;
+            prevY = ny;
+            await nextFrame();
+          }
+        }
+      }
+
+      async function executeProgramLive(program, roundLabel = "Painting") {
+        const commands = program.commands || [];
+        const total = commands.length;
+        for (let i = 0; i < total; i++) {
+          if (app.aborted) break;
+          await waitIfPaused();
+          const cmd = commands[i];
+          activeCmdBanner.textContent = `Active command (${i + 1}/${total}): ${formatCmdBanner(cmd)}`;
+          roundProgress.style.width = `${Math.round(((i + 1) / Math.max(1, total)) * 100)}%`;
+          progressLabel.textContent = `${roundLabel}: ${i + 1}/${total}`;
+
+          if (cmd.op === "fill_bg" && cmd.color) {
+            app.brush.color = cmd.color.toUpperCase();
+            clearCanvas(app.brush.color);
+            app.strokeCount += 1;
+            metricStrokes.textContent = String(app.strokeCount);
+            syncBrushHud();
+            if (speedSelect.value !== "instant") await nextFrame();
+          } else if (cmd.op === "set_color" && cmd.color) {
+            app.brush.color = cmd.color.toUpperCase();
+            syncBrushHud();
+          } else if (cmd.op === "set_brush") {
+            if (cmd.size != null) app.brush.size = cmd.size;
+            if (cmd.opacity != null) app.brush.opacity = cmd.opacity;
+            if (cmd.style != null) app.brush.style = cmd.style;
+            syncBrushHud();
+          } else if (cmd.op === "dab" && cmd.x != null && cmd.y != null) {
+            const px = cmd.x * canvas.width;
+            const py = cmd.y * canvas.height;
+            stamp(px, py, 0);
+            updateCursor(px, py, true);
+            app.strokeCount += 1;
+            metricStrokes.textContent = String(app.strokeCount);
+            if (speedSelect.value !== "instant") await nextFrame();
+          } else if ((cmd.op === "stroke" || cmd.op === "bezier") && cmd.points) {
+            const normPts = cmd.op === "bezier" ? sampleBezier(cmd.points, 20) : cmd.points;
+            const pxPts = normPts.map((pt) => ({
+              x: pt.x * canvas.width,
+              y: pt.y * canvas.height,
+            }));
+            await animateStroke(pxPts);
+            app.strokeCount += 1;
+            metricStrokes.textContent = String(app.strokeCount);
+          }
+        }
+        updateCursor(0, 0, false);
+      }
+
+      // --- Image Loading & Sample Generators ---
+      function setTargetFromDataUrl(dataUrl) {
+        clearError();
+        const img = new Image();
+        img.onload = () => {
+          const [w, h] = fitDimensions(img.naturalWidth, img.naturalHeight, 640, 480);
+          app.targetImage = img;
+          app.targetWidth = w;
+          app.targetHeight = h;
+
+          resizeCanvases(w, h);
+          targetCtx.fillStyle = "#FFFFFF";
+          targetCtx.fillRect(0, 0, w, h);
+          targetCtx.drawImage(img, 0, 0, w, h);
+
+          const normalizedUrl = targetCanvas.toDataURL("image/png");
+          targetPreview.src = normalizedUrl;
+          targetPreview.style.display = "block";
+          stageTarget.src = normalizedUrl;
+          stageTarget.style.display = "block";
+          targetPlaceholder.style.display = "none";
+          targetDims.textContent = `${w} x ${h}`;
+          startBtn.disabled = false;
+        };
+        img.onerror = () => showError("Could not decode the selected image.");
+        img.src = dataUrl;
+      }
+
+      function loadFile(file) {
+        if (!file || !file.type.startsWith("image/")) {
+          showError("Please select a valid PNG, JPG, or WebP image file.");
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => setTargetFromDataUrl(String(reader.result));
+        reader.readAsDataURL(file);
+      }
+
+      function createSampleDataUrl(kind) {
+        const off = document.createElement("canvas");
+        off.width = 640;
+        off.height = 480;
+        const c = off.getContext("2d");
+
+        if (kind === "sunset") {
+          const sky = c.createLinearGradient(0, 0, 0, 310);
+          sky.addColorStop(0, "#1d2b53");
+          sky.addColorStop(0.55, "#c85a53");
+          sky.addColorStop(1, "#f7b267");
+          c.fillStyle = sky;
+          c.fillRect(0, 0, 640, 310);
+
+          c.fillStyle = "#ffe58f";
+          c.beginPath();
+          c.arc(335, 195, 52, 0, Math.PI * 2);
+          c.fill();
+
+          c.fillStyle = "#483459";
+          c.beginPath();
+          c.moveTo(0, 300);
+          c.quadraticCurveTo(170, 210, 360, 285);
+          c.quadraticCurveTo(500, 215, 640, 285);
+          c.lineTo(640, 320);
+          c.lineTo(0, 320);
+          c.closePath();
+          c.fill();
+
+          const lake = c.createLinearGradient(0, 310, 0, 480);
+          lake.addColorStop(0, "#2b4263");
+          lake.addColorStop(1, "#142030");
+          c.fillStyle = lake;
+          c.fillRect(0, 310, 640, 170);
+
+          c.fillStyle = "#f7b267";
+          c.fillRect(290, 330, 90, 8);
+          c.fillRect(305, 355, 60, 6);
+          c.fillRect(318, 378, 34, 5);
+
+          c.fillStyle = "#16202a";
+          c.beginPath();
+          c.moveTo(0, 340);
+          c.quadraticCurveTo(130, 315, 250, 480);
+          c.lineTo(0, 480);
+          c.closePath();
+          c.fill();
+        } else {
+          c.fillStyle = "#f4f1ea";
+          c.fillRect(0, 0, 640, 480);
+          c.fillStyle = "#e63946";
+          c.beginPath();
+          c.arc(210, 190, 95, 0, Math.PI * 2);
+          c.fill();
+          c.fillStyle = "#1d3557";
+          c.fillRect(320, 85, 210, 210);
+          c.fillStyle = "#ffb703";
+          c.beginPath();
+          c.moveTo(110, 410);
+          c.lineTo(280, 230);
+          c.lineTo(440, 410);
+          c.closePath();
+          c.fill();
+          c.fillStyle = "#2a9d8f";
+          c.beginPath();
+          c.arc(485, 360, 75, 0, Math.PI * 2);
+          c.fill();
+        }
+        return off.toDataURL("image/png");
+      }
+
+      function setRunningUi(isRunning) {
+        app.running = isRunning;
+        startBtn.disabled = isRunning || !app.targetImage;
+        replayCodeBtn.disabled = isRunning;
+        pauseBtn.disabled = !isRunning;
+        stopBtn.disabled = !isRunning;
+      }
+
+      async function startPaintingSession() {
+        if (!app.targetImage || app.running) return;
+        clearError();
+        app.aborted = false;
+        app.paused = false;
+        pauseBtn.textContent = "Pause";
+        setRunningUi(true);
+        setStatus("Initializing...", "running");
+        codeEditor.value = "";
+        roundProgress.style.width = "0%";
+        worstRegionsLabel.textContent = "";
+
+        clearCanvas("#FFFFFF");
+        const rounds = parseInt(roundsInput.value, 10);
+        const maxCommands = parseInt(commandsInput.value, 10);
+        metricRound.textContent = `0 / ${rounds}`;
+        metricSimilarity.textContent = "--";
+        metricPsnr.textContent = "--";
+
+        const historyLines = [];
+        try {
+          let metrics = computeMetricsAndHeatmap();
+
+          for (let r = 1; r <= rounds; r++) {
+            if (app.aborted) break;
+            await waitIfPaused();
+
+            if (metrics.similarity_pct >= 96.0) {
+              setStatus("Complete", "complete");
+              progressLabel.textContent = "Target similarity reached";
+              break;
+            }
+
+            setStatus(`Planning Round ${r}/${rounds}...`, "running");
+            progressLabel.textContent = `Planning Round ${r}/${rounds}...`;
+            metricRound.textContent = `${r} / ${rounds}`;
+            await nextFrame();
+
+            const program = plannerSelect.value === "gemini"
+              ? await planGeminiRound(r, rounds, maxCommands, metrics, historyLines.slice(-4).join("\n"))
+              : planGreedyRound(r, rounds, maxCommands);
+
+            const script = toBrushScript(program, `Round ${r}/${rounds}`);
+            if (script) {
+              codeEditor.value += (codeEditor.value ? "\n" : "") + script;
+              codeEditor.scrollTop = codeEditor.scrollHeight;
+            }
+
+            setStatus(`Painting Round ${r}/${rounds}...`, "running");
+            await executeProgramLive(program, `Round ${r}/${rounds}`);
+            if (app.aborted) break;
+
+            metrics = computeMetricsAndHeatmap();
+            metricSimilarity.textContent = `${metrics.similarity_pct.toFixed(1)}%`;
+            metricPsnr.textContent = `${metrics.psnr.toFixed(1)} dB`;
+            worstRegionsLabel.textContent = `Highest error regions: ${metrics.worst_regions.join(", ")}`;
+            historyLines.push(`Round ${r}: ${program.commands.length} cmds, similarity=${metrics.similarity_pct.toFixed(2)}%, plan=${program.plan.slice(0, 100)}`);
+          }
+
+          if (app.aborted) {
+            setStatus("Stopped", "paused");
+            progressLabel.textContent = "Stopped";
+          } else {
+            setStatus("Complete", "complete");
+            progressLabel.textContent = "Painting complete";
+            roundProgress.style.width = "100%";
+          }
+        } catch (err) {
+          showError(err.message || String(err));
+          setStatus("Error", "error");
+          progressLabel.textContent = "Error";
+        } finally {
+          setRunningUi(false);
+          updateCursor(0, 0, false);
+        }
+      }
+
+      async function replayCodeFromEditor() {
+        const text = codeEditor.value.trim();
+        if (!text || app.running) return;
+        clearError();
+        app.aborted = false;
+        app.paused = false;
+        pauseBtn.textContent = "Pause";
+        setRunningUi(true);
+        setStatus("Replaying Code...", "running");
+
+        try {
+          const program = parseBrushScript(text);
+          clearCanvas("#FFFFFF");
+          await executeProgramLive(program, "Replay");
+          if (!app.aborted && app.targetImage) {
+            const metrics = computeMetricsAndHeatmap();
+            metricSimilarity.textContent = `${metrics.similarity_pct.toFixed(1)}%`;
+            metricPsnr.textContent = `${metrics.psnr.toFixed(1)} dB`;
+          }
+          setStatus(app.aborted ? "Stopped" : "Complete", app.aborted ? "paused" : "complete");
+          progressLabel.textContent = app.aborted ? "Stopped" : "Replay complete";
+        } catch (err) {
+          showError(err.message || String(err));
+          setStatus("Error", "error");
+        } finally {
+          setRunningUi(false);
+          updateCursor(0, 0, false);
+        }
+      }
+
+      // Wire events
+      dropzone.addEventListener("click", () => imageUpload.click());
+      imageUpload.addEventListener("change", (e) => {
+        if (e.target.files && e.target.files[0]) loadFile(e.target.files[0]);
+      });
+      dropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dropzone.classList.add("dragover");
+      });
+      dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+      dropzone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dropzone.classList.remove("dragover");
+        if (e.dataTransfer.files && e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]);
+      });
+      window.addEventListener("paste", (e) => {
+        const items = e.clipboardData?.items || [];
+        for (const item of items) {
+          if (item.type.startsWith("image/")) {
+            loadFile(item.getAsFile());
+            break;
+          }
+        }
+      });
+
+      sampleSunsetBtn.addEventListener("click", () => setTargetFromDataUrl(createSampleDataUrl("sunset")));
+      sampleGeometricBtn.addEventListener("click", () => setTargetFromDataUrl(createSampleDataUrl("geometric")));
+
+      plannerSelect.addEventListener("change", () => {
+        const isGemini = plannerSelect.value === "gemini";
+        geminiOptions.style.display = isGemini ? "block" : "none";
+        plannerHint.textContent = isGemini
+          ? "Calls Google Gemini directly from your browser using your API key (never stored)."
+          : "Greedy runs locally in your browser with zero setup.";
+      });
+      roundsInput.addEventListener("input", () => { roundsVal.textContent = roundsInput.value; });
+      commandsInput.addEventListener("input", () => { commandsVal.textContent = commandsInput.value; });
+
+      viewModeBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          viewModeBtns.forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          const mode = btn.dataset.view;
+          stageGrid.className = "stage-grid" + (mode === "canvas" ? " single" : mode === "triple" ? " triple" : "");
+          targetPanel.style.display = mode === "canvas" ? "none" : "flex";
+          diffPanel.style.display = mode === "triple" ? "flex" : "none";
+        });
+      });
+
+      startBtn.addEventListener("click", startPaintingSession);
+      pauseBtn.addEventListener("click", () => {
+        if (!app.running) return;
+        app.paused = !app.paused;
+        pauseBtn.textContent = app.paused ? "Resume" : "Pause";
+        setStatus(app.paused ? "Paused" : "Painting...", app.paused ? "paused" : "running");
+        if (!app.paused) resumeAllWaiters();
+      });
+      stopBtn.addEventListener("click", () => {
+        if (!app.running) return;
+        app.aborted = true;
+        app.paused = false;
+        resumeAllWaiters();
+      });
+      clearBtn.addEventListener("click", () => {
+        if (app.running) return;
+        clearCanvas("#FFFFFF");
+        metricSimilarity.textContent = "--";
+        metricPsnr.textContent = "--";
+        roundProgress.style.width = "0%";
+        progressLabel.textContent = "Cleared";
+        setStatus("Ready");
+      });
+
+      downloadPngBtn.addEventListener("click", () => {
+        const a = document.createElement("a");
+        a.href = canvas.toDataURL("image/png");
+        a.download = "image_to_paint.png";
+        a.click();
+      });
+      downloadBrushBtn.addEventListener("click", () => {
+        const blob = new Blob([codeEditor.value], { type: "text/plain;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "painting.brush";
+        a.click();
+        URL.revokeObjectURL(url);
+      });
+
+      loadExampleBtn.addEventListener("click", () => {
+        clearError();
+        codeEditor.value = SUNSET_EXAMPLE_BRUSH;
+      });
+      replayCodeBtn.addEventListener("click", replayCodeFromEditor);
+      copyCodeBtn.addEventListener("click", async () => {
+        if (!codeEditor.value) return;
+        await navigator.clipboard.writeText(codeEditor.value);
+        copyCodeBtn.textContent = "Copied";
+        setTimeout(() => { copyCodeBtn.textContent = "Copy"; }, 1200);
+      });
+
+      clearCanvas("#FFFFFF");
+      syncBrushHud();
+    })();
+  </script>
+
+  <!-- Cloudflare Web Analytics -->
+  <script defer src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "aa0816f0eac7498e880ecd4e5dc414f1"}'></script>
+  <!-- End Cloudflare Web Analytics -->
+</body>
+</html>
