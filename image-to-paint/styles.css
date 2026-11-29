@@ -86,6 +86,7 @@ code {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-shrink: 0;
 }
 
 .home-link {
@@ -96,6 +97,7 @@ code {
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--panel-2);
+  white-space: nowrap;
 }
 .home-link:hover { color: var(--text); border-color: var(--accent); }
 
@@ -106,6 +108,7 @@ code {
   font-size: 17px;
   font-weight: 600;
   letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 
 .topbar-right {
@@ -113,6 +116,7 @@ code {
   align-items: center;
   gap: 20px;
   height: 100%;
+  flex-shrink: 0;
 }
 
 nav.app-nav {
@@ -132,6 +136,7 @@ nav.app-nav a {
   letter-spacing: 0.04em;
   text-transform: uppercase;
   border-bottom: 2px solid transparent;
+  white-space: nowrap;
   transition: color 0.15s, border-color 0.15s;
 }
 nav.app-nav a:hover { color: var(--text); }
@@ -148,6 +153,25 @@ nav.app-nav a[aria-current="page"] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
+}
+@media (max-width: 760px) {
+  .topbar {
+    height: auto;
+    min-height: 52px;
+    padding: 8px 14px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .topbar-right, nav.app-nav {
+    height: auto;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  nav.app-nav a {
+    height: auto;
+    padding: 6px 0;
+  }
 }
 .icon-btn svg {
   width: 16px;

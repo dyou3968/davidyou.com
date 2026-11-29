@@ -2,7 +2,7 @@ import {
   SUNSET_EXAMPLE_BRUSH,
   parseBrushScript,
   toBrushScript,
-} from "./dsl.js";
+} from "./dsl.js?v=4";
 import {
   BrushRenderer,
   MICRO_POLISH_LAYER,
@@ -14,7 +14,7 @@ import {
   createSampleDataUrl,
   fitDimensions,
   planGeminiRound,
-} from "./painter.js";
+} from "./painter.js?v=4";
 
 const SETTINGS_KEY = "image_to_paint_settings_v3";
 
