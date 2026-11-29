@@ -2,7 +2,7 @@ import {
   SUNSET_EXAMPLE_BRUSH,
   parseBrushScript,
   toBrushScript,
-} from "./dsl.js?v=6";
+} from "./dsl.js?v=7";
 import {
   BrushRenderer,
   PAINT_LAYERS,
@@ -13,7 +13,12 @@ import {
   createSampleDataUrl,
   fitDimensions,
   planGeminiRound,
-} from "./painter.js?v=6";
+} from "./painter.js?v=7";
+
+const TUTORIAL_PHOTO_URL = new URL("../assets/tutorial-stilllife.webp?v=7", import.meta.url).href;
+const TUTORIAL_STAGE_URLS = [1, 2, 3, 4, 5, 6].map(
+  (n) => new URL(`../assets/tutorial-stage-${n}.webp?v=7`, import.meta.url).href,
+);
 
 const SETTINGS_KEY = "image_to_paint_settings_v3";
 
@@ -280,53 +285,38 @@ function formatCmdBanner(cmd) {
 
   // --- Tutorial 6-Stage Interactive Scrubber ---
   function ensureTutorialSnapshots() {
-    if (state.tutorialSnapshots) return;
-    const w = 480;
-    const h = 360;
-    const sampleUrl = createSampleDataUrl("stilllife");
-    const img = new Image();
-    img.onload = () => {
-      const tCan = document.createElement("canvas");
-      tCan.width = w;
-      tCan.height = h;
-      tCan.getContext("2d", { willReadFrequently: true }).drawImage(img, 0, 0, w, h);
+    if (state.tutorialSnapshots || state.tutorialLoading) return;
+    state.tutorialLoading = true;
+    const stageLayers = [...PAINT_LAYERS, POLISH_LAYER];
 
-      const workCan = document.createElement("canvas");
-      workCan.width = w;
-      workCan.height = h;
-      const renderer = new BrushRenderer(workCan, { showCursor: false, getSpeed: () => "instant" });
-      renderer.clear("#FFFFFF");
+    const loadStageImage = (url) =>
+      new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error(`Failed to load ${url}`));
+        img.src = url;
+      });
 
-      const session = new PainterSession(tCan, workCan, 1.6);
-      const stageLayers = [...PAINT_LAYERS, POLISH_LAYER];
-      const budgets = [32, 55, 95, 160, 260, 420];
-      const snaps = [];
-
-      const runSync = async () => {
-        for (let i = 0; i < stageLayers.length; i++) {
-          const layer = stageLayers[i];
-          if (i > 0) session.syncFromCanvas(workCan);
-          const prog = session.planLayer(layer, budgets[i], "oil");
-          await renderer.executeProgram(prog, layer.name);
-          const snapImg = workCan.getContext("2d").getImageData(0, 0, w, h);
-          snaps.push({
-            layer,
-            imageData: snapImg,
-          });
-        }
-        state.tutorialSnapshots = snaps;
+    Promise.all(TUTORIAL_STAGE_URLS.map(loadStageImage))
+      .then((imgs) => {
+        state.tutorialSnapshots = stageLayers.map((layer, idx) => ({
+          layer,
+          img: imgs[idx],
+        }));
         renderTutorialScrubberFrame(parseInt(tutorialScrubber.value, 10));
-      };
-      runSync();
-    };
-    img.src = sampleUrl;
+      })
+      .catch(() => {
+        state.tutorialLoading = false;
+      });
   }
 
   function renderTutorialScrubberFrame(stageNum) {
     if (!state.tutorialSnapshots) return;
     const idx = Math.max(0, Math.min(state.tutorialSnapshots.length - 1, stageNum - 1));
     const snap = state.tutorialSnapshots[idx];
-    tutorialLayersCanvas.getContext("2d").putImageData(snap.imageData, 0, 0);
+    const ctx = tutorialLayersCanvas.getContext("2d");
+    ctx.clearRect(0, 0, tutorialLayersCanvas.width, tutorialLayersCanvas.height);
+    ctx.drawImage(snap.img, 0, 0, tutorialLayersCanvas.width, tutorialLayersCanvas.height);
     tutorialLayerReadout.textContent = `Stage ${snap.layer.id} of 6 — ${snap.layer.name}`;
     tutorialOverlayTitle.textContent = `${snap.layer.id}. ${snap.layer.name}`;
     tutorialOverlayDesc.textContent = TUTORIAL_STAGE_COPY[snap.layer.id] || "";
@@ -750,13 +740,13 @@ function formatCmdBanner(cmd) {
   });
   tutorialTryStilllifeBtn.addEventListener("click", () => {
     window.location.hash = "#new";
-    openImageInStudio(createSampleDataUrl("stilllife"));
+    openImageInStudio(TUTORIAL_PHOTO_URL);
   });
 
   // New Image Picker
   thumbSunset.src = createSampleDataUrl("sunset");
   thumbBauhaus.src = createSampleDataUrl("bauhaus");
-  thumbStilllife.src = createSampleDataUrl("stilllife");
+  thumbStilllife.src = TUTORIAL_PHOTO_URL;
 
   dropzone.addEventListener("click", () => imageUpload.click());
   imageUpload.addEventListener("change", (e) => {
@@ -784,7 +774,7 @@ function formatCmdBanner(cmd) {
 
   sampleSunsetBtn.addEventListener("click", () => openImageInStudio(createSampleDataUrl("sunset")));
   sampleBauhausBtn.addEventListener("click", () => openImageInStudio(createSampleDataUrl("bauhaus")));
-  sampleStilllifeBtn.addEventListener("click", () => openImageInStudio(createSampleDataUrl("stilllife")));
+  sampleStilllifeBtn.addEventListener("click", () => openImageInStudio(TUTORIAL_PHOTO_URL));
   openCodeReplayBtn.addEventListener("click", () => {
     newPicker.style.display = "none";
     newStudio.style.display = "flex";

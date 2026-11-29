@@ -11,7 +11,7 @@ import {
   parseBrushScript,
   rgbToHex,
   sampleBezier,
-} from "./dsl.js?v=6";
+} from "./dsl.js?v=7";
 
 // 6 unified progressive stages (diameters in canonical 800px canvas units)
 export const PAINT_LAYERS = [
