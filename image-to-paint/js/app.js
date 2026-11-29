@@ -2,10 +2,9 @@ import {
   SUNSET_EXAMPLE_BRUSH,
   parseBrushScript,
   toBrushScript,
-} from "./dsl.js?v=5";
+} from "./dsl.js?v=6";
 import {
   BrushRenderer,
-  MICRO_POLISH_LAYER,
   PAINT_LAYERS,
   POLISH_LAYER,
   PainterSession,
@@ -14,7 +13,7 @@ import {
   createSampleDataUrl,
   fitDimensions,
   planGeminiRound,
-} from "./painter.js?v=5";
+} from "./painter.js?v=6";
 
 const SETTINGS_KEY = "image_to_paint_settings_v3";
 
@@ -238,7 +237,6 @@ function formatCmdBanner(cmd) {
     const preset = QUALITY_PRESETS[qualityKey] || QUALITY_PRESETS.complete;
     const layers = [...PAINT_LAYERS];
     if (preset.polishStrokes > 0) layers.push(POLISH_LAYER);
-    if (preset.microStrokes > 0) layers.push(MICRO_POLISH_LAYER);
     return layers;
   }
 
@@ -611,15 +609,12 @@ function formatCmdBanner(cmd) {
           if (studioRenderer.aborted) break;
           const layerDef = layers[idx];
 
-          if (layerDef.id >= 6 && metrics.similarity_pct >= targetSim) {
+          if (layerDef.id >= 2 && metrics.similarity_pct >= targetSim) {
             updateLayerRow(layerDef.id, "Skipped", `${metrics.similarity_pct.toFixed(1)}% reached`, "done");
             continue;
           }
 
-          let budget = 0;
-          if (layerDef.id === 6) budget = preset.polishStrokes;
-          else if (layerDef.id === 7) budget = preset.microStrokes;
-          else budget = preset.layerStrokes[idx];
+          const budget = layerDef.id === 6 ? preset.polishStrokes : preset.layerStrokes[idx];
 
           metricLayer.textContent = `${layerDef.id} / ${layers.length}`;
           updateLayerRow(layerDef.id, "Planning...", `${budget} max`, "active");
@@ -628,21 +623,21 @@ function formatCmdBanner(cmd) {
           await new Promise((resolve) => requestAnimationFrame(resolve));
           if (idx > 0) session.syncFromCanvas(liveCanvas);
 
-          if (layerDef.micro) {
+          if (layerDef.polish) {
             const passCount = 3;
             const passBudget = Math.ceil(budget / passCount);
-            let totalMicro = 0;
+            let totalPolish = 0;
             for (let p = 0; p < passCount; p++) {
               if (studioRenderer.aborted || metrics.similarity_pct >= targetSim) break;
               if (p > 0) session.syncFromCanvas(liveCanvas);
-              const remaining = Math.min(passBudget, budget - totalMicro);
+              const remaining = Math.min(passBudget, budget - totalPolish);
               if (remaining <= 0) break;
-              const prog = session.planMicroLayer(layerDef, remaining, targetSim, state.settings.medium);
+              const prog = session.planLayer(layerDef, remaining, state.settings.medium, targetSim);
               if (!prog.strokeCount) break;
               const scriptPart = toBrushScript(prog, `Layer ${layerDef.id}.${p + 1}: ${layerDef.name}`);
               if (scriptPart) codeEditor.value += (codeEditor.value ? "\n" : "") + scriptPart;
-              totalMicro += prog.strokeCount;
-              updateLayerRow(layerDef.id, "Polishing...", `${totalMicro} strokes`, "active");
+              totalPolish += prog.strokeCount;
+              updateLayerRow(layerDef.id, "Polishing...", `${totalPolish} strokes`, "active");
               await studioRenderer.executeProgram(prog, `Layer ${layerDef.id}: ${layerDef.name}`);
               if (studioRenderer.aborted) break;
               metrics = computeMetricsAndHeatmap(targetCanvas, liveCanvas, diffCanvas);
@@ -654,14 +649,14 @@ function formatCmdBanner(cmd) {
             updateLayerRow(
               layerDef.id,
               "Done",
-              `${totalMicro} strokes • ${metrics.similarity_pct.toFixed(1)}%`,
+              `${totalPolish} strokes • ${metrics.similarity_pct.toFixed(1)}%`,
               "done",
             );
             syncRevealImages();
             continue;
           }
 
-          const program = session.planLayer(layerDef, budget, state.settings.medium);
+          const program = session.planLayer(layerDef, budget, state.settings.medium, targetSim);
 
           const script = toBrushScript(program, `Layer ${layerDef.id}: ${layerDef.name}`);
           if (script) {
