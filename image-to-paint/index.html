@@ -6,7 +6,7 @@
   <title>Image to Paint — David You</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M18.5 2.5a2.1 2.1 0 0 1 3 3L10 17l-4 1 1-4L18.5 2.5z' fill='%238a4b2a'/%3E%3C/svg%3E" />
   <meta name="description" content="Upload any photo and watch a virtual paintbrush recreate it stroke by stroke to completion." />
-  <link rel="stylesheet" href="./styles.css?v=4" />
+  <link rel="stylesheet" href="./styles.css?v=5" />
 </head>
 <body>
   <header class="topbar">
@@ -90,9 +90,15 @@
         <div class="scrubber-bar">
           <strong style="font-size:13px;">Stage:</strong>
           <input id="tutorial-layer-scrubber" type="range" min="1" max="6" value="6" />
-          <span id="tutorial-layer-readout" class="badge">Stage 6 / 6</span>
+          <span id="tutorial-layer-readout" class="badge">Stage 6 of 6</span>
         </div>
-        <canvas id="tutorial-layers-canvas" width="480" height="360"></canvas>
+        <div class="tutorial-stage-frame">
+          <canvas id="tutorial-layers-canvas" width="480" height="360"></canvas>
+          <div id="tutorial-stage-overlay" class="tutorial-stage-overlay">
+            <div id="tutorial-overlay-title" class="tutorial-overlay-title"></div>
+            <p id="tutorial-overlay-desc" class="tutorial-overlay-desc"></p>
+          </div>
+        </div>
       </div>
 
       <h3>What Happens Behind the Scenes</h3>
@@ -435,7 +441,7 @@
     </div>
   </section>
 
-  <script type="module" src="./js/app.js?v=4"></script>
+  <script type="module" src="./js/app.js?v=5"></script>
 
   <!-- Cloudflare Web Analytics -->
   <script defer src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "aa0816f0eac7498e880ecd4e5dc414f1"}'></script>

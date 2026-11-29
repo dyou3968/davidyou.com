@@ -2,7 +2,7 @@ import {
   SUNSET_EXAMPLE_BRUSH,
   parseBrushScript,
   toBrushScript,
-} from "./dsl.js?v=4";
+} from "./dsl.js?v=5";
 import {
   BrushRenderer,
   MICRO_POLISH_LAYER,
@@ -14,7 +14,7 @@ import {
   createSampleDataUrl,
   fitDimensions,
   planGeminiRound,
-} from "./painter.js?v=4";
+} from "./painter.js?v=5";
 
 const SETTINGS_KEY = "image_to_paint_settings_v3";
 
@@ -34,6 +34,15 @@ const DEFAULT_SETTINGS = {
 
 const MOON_ICON_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
 const SUN_ICON_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>`;
+
+const TUTORIAL_STAGE_COPY = {
+  1: "Fills the canvas with the scene's dominant tone and lays down broad, soft strokes to establish overall mood and lighting.",
+  2: "Blocks in the major shapes, horizon lines, and large color regions across the picture.",
+  3: "Follows natural contours so objects, shadows, and gentle transitions begin taking recognizable form.",
+  4: "Narrows the brush to sharpen outlines, boundaries, and contrasts around the main subjects.",
+  5: "Adds delicate textures, bright accents, and crisp features in areas with the richest detail.",
+  6: "Sweeps across the canvas with ultra-fine touches until the finished painting closely mirrors your original image.",
+};
 
 function loadSettings() {
   try {
@@ -106,6 +115,8 @@ function formatCmdBanner(cmd) {
   const tutorialScrubber = document.getElementById("tutorial-layer-scrubber");
   const tutorialLayersCanvas = document.getElementById("tutorial-layers-canvas");
   const tutorialLayerReadout = document.getElementById("tutorial-layer-readout");
+  const tutorialOverlayTitle = document.getElementById("tutorial-overlay-title");
+  const tutorialOverlayDesc = document.getElementById("tutorial-overlay-desc");
   const tutorialTryStilllifeBtn = document.getElementById("tutorial-try-stilllife-btn");
 
   // Picker
@@ -299,12 +310,9 @@ function formatCmdBanner(cmd) {
           if (i > 0) session.syncFromCanvas(workCan);
           const prog = session.planLayer(layer, budgets[i], "oil");
           await renderer.executeProgram(prog, layer.name);
-          const m = computeMetricsAndHeatmap(tCan, workCan, null);
           const snapImg = workCan.getContext("2d").getImageData(0, 0, w, h);
           snaps.push({
             layer,
-            similarity: m.similarity_pct,
-            strokes: renderer.strokeCount,
             imageData: snapImg,
           });
         }
@@ -321,7 +329,9 @@ function formatCmdBanner(cmd) {
     const idx = Math.max(0, Math.min(state.tutorialSnapshots.length - 1, stageNum - 1));
     const snap = state.tutorialSnapshots[idx];
     tutorialLayersCanvas.getContext("2d").putImageData(snap.imageData, 0, 0);
-    tutorialLayerReadout.textContent = `Stage ${snap.layer.id}: ${snap.layer.name} (${snap.similarity.toFixed(1)}% match • ${snap.strokes} strokes)`;
+    tutorialLayerReadout.textContent = `Stage ${snap.layer.id} of 6 — ${snap.layer.name}`;
+    tutorialOverlayTitle.textContent = `${snap.layer.id}. ${snap.layer.name}`;
+    tutorialOverlayDesc.textContent = TUTORIAL_STAGE_COPY[snap.layer.id] || "";
   }
 
   // --- Hash Router ---

@@ -10,7 +10,7 @@ import {
   parseBrushScript,
   rgbToHex,
   sampleBezier,
-} from "./dsl.js?v=4";
+} from "./dsl.js?v=5";
 
 export const PAINT_LAYERS = [
   { id: 1, name: "Underpainting Wash", sizeMax: 84, sizeMin: 46, defaultBrush: "soft", fillBg: true },

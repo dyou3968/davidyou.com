@@ -429,8 +429,39 @@ button.compact { padding: 5px 10px; font-size: 12px; }
   height: auto;
   display: block;
   background: #ffffff;
-  border: 1px solid var(--border);
+}
+.tutorial-stage-frame {
+  position: relative;
   border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.tutorial-stage-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 24px 16px 14px;
+  background: linear-gradient(
+    180deg,
+    rgba(16, 17, 20, 0) 0%,
+    rgba(16, 17, 20, 0.78) 38%,
+    rgba(16, 17, 20, 0.9) 100%
+  );
+  color: #f8f7f4;
+  pointer-events: none;
+}
+.tutorial-overlay-title {
+  font-family: var(--serif);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.tutorial-overlay-desc {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: rgba(248, 247, 244, 0.92);
 }
 
 .sandbox-split {
