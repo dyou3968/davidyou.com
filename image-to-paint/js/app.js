@@ -16,17 +16,18 @@ import {
   planGeminiRound,
 } from "./painter.js";
 
-const SETTINGS_KEY = "image_to_paint_settings_v1";
+const SETTINGS_KEY = "image_to_paint_settings_v2";
 
 const DEFAULT_SETTINGS = {
   planner: "greedy",
   quality: "complete",
-  targetSimilarity: 96.5,
+  targetSimilarity: 97.2,
+  saliencyBoost: 1.6,
   medium: "oil",
   maxWidth: 640,
   speed: "fast",
   showCursor: true,
-  theme: "dark",
+  theme: "light",
   model: "gemini-4-hydrogen",
   stylePrompt: "",
 };
@@ -35,8 +36,7 @@ function loadSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
-    const parsed = JSON.parse(raw);
-    return { ...DEFAULT_SETTINGS, ...parsed };
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -75,9 +75,11 @@ function formatCmdBanner(cmd) {
     running: false,
     gallery: [],
     heroStarted: false,
+    tutorialSnapshots: null,
+    viewMode: "canvas",
   };
 
-  // DOM References
+  // Navigation & Topbar
   const pages = {
     home: document.getElementById("page-home"),
     tutorial: document.getElementById("page-tutorial"),
@@ -90,23 +92,27 @@ function formatCmdBanner(cmd) {
     new: document.getElementById("nav-new"),
     settings: document.getElementById("nav-settings"),
   };
+  const themeToggleBtn = document.getElementById("theme-toggle-btn");
   const navStatusPill = document.getElementById("nav-status-pill");
 
-  // Home DOM
+  // Home
   const heroCanvas = document.getElementById("hero-demo-canvas");
   const heroReplayBtn = document.getElementById("hero-replay-btn");
   const homeGallery = document.getElementById("home-gallery");
 
-  // Tutorial DOM
+  // Tutorial
+  const tutorialScrubber = document.getElementById("tutorial-layer-scrubber");
+  const tutorialLayersCanvas = document.getElementById("tutorial-layers-canvas");
+  const tutorialLayerReadout = document.getElementById("tutorial-layer-readout");
   const tutorialCanvas = document.getElementById("tutorial-canvas");
   const tutorialCode = document.getElementById("tutorial-code");
   const tutorialRunBtn = document.getElementById("tutorial-run-btn");
   const tutorialClearBtn = document.getElementById("tutorial-clear-btn");
   const tutorialStatus = document.getElementById("tutorial-status");
-  const tutorialTrySunsetBtn = document.getElementById("tutorial-try-sunset-btn");
+  const tutorialTryStilllifeBtn = document.getElementById("tutorial-try-stilllife-btn");
   const snippetBtns = document.querySelectorAll(".snippet-bar button[data-snippet]");
 
-  // New Image Picker & Studio DOM
+  // Picker
   const newPicker = document.getElementById("new-picker");
   const newStudio = document.getElementById("new-studio");
   const dropzone = document.getElementById("dropzone");
@@ -119,36 +125,19 @@ function formatCmdBanner(cmd) {
   const sampleStilllifeBtn = document.getElementById("sample-stilllife-btn");
   const openCodeReplayBtn = document.getElementById("open-code-replay-btn");
 
-  const startBtn = document.getElementById("start-btn");
-  const pauseBtn = document.getElementById("pause-btn");
-  const stopBtn = document.getElementById("stop-btn");
-  const clearBtn = document.getElementById("clear-btn");
-  const changeImageBtn = document.getElementById("change-image-btn");
-  const studioQuality = document.getElementById("studio-quality");
-  const studioSpeed = document.getElementById("studio-speed");
-  const studioPlanner = document.getElementById("studio-planner");
-  const downloadPngBtn = document.getElementById("download-png-btn");
-  const downloadBrushBtn = document.getElementById("download-brush-btn");
-
+  // Studio Stage & Dock
+  const viewModeBtns = document.querySelectorAll(".view-modes button[data-view]");
   const statusBadge = document.getElementById("status-badge");
   const metricLayer = document.getElementById("metric-layer");
   const metricSimilarity = document.getElementById("metric-similarity");
   const metricPsnr = document.getElementById("metric-psnr");
   const metricStrokes = document.getElementById("metric-strokes");
+  const toggleInspectorBtn = document.getElementById("toggle-inspector-btn");
   const studioError = document.getElementById("studio-error");
 
   const stageGrid = document.getElementById("stage-grid");
   const targetPanel = document.getElementById("target-panel");
-  const diffPanel = document.getElementById("diff-panel");
-  const revealCard = document.getElementById("reveal-card");
-  const revealRange = document.getElementById("reveal-range");
-  const revealPct = document.getElementById("reveal-pct");
-  const revealTargetImg = document.getElementById("reveal-target-img");
-  const revealPaintedImg = document.getElementById("reveal-painted-img");
-  const revealOverlay = document.getElementById("reveal-overlay");
-  const viewModeBtns = document.querySelectorAll(".view-modes button[data-view]");
-  const worstRegionsLabel = document.getElementById("worst-regions-label");
-
+  const canvasSideHead = document.getElementById("canvas-side-head");
   const stageTarget = document.getElementById("stage-target");
   const targetDims = document.getElementById("target-dims");
   const canvasDims = document.getElementById("canvas-dims");
@@ -157,35 +146,61 @@ function formatCmdBanner(cmd) {
   const targetCanvas = document.createElement("canvas");
   const targetCtx = targetCanvas.getContext("2d", { willReadFrequently: true });
 
+  const revealCard = document.getElementById("reveal-card");
+  const revealTargetImg = document.getElementById("reveal-target-img");
+  const revealOverlay = document.getElementById("reveal-overlay");
+  const revealPaintedImg = document.getElementById("reveal-painted-img");
+  const revealRange = document.getElementById("reveal-range");
+  const revealPct = document.getElementById("reveal-pct");
+
+  const roundProgress = document.getElementById("round-progress");
   const hudSwatch = document.getElementById("hud-swatch");
   const hudColor = document.getElementById("hud-color");
-  const hudStyle = document.getElementById("hud-style");
   const hudSize = document.getElementById("hud-size");
-  const hudOpacity = document.getElementById("hud-opacity");
-  const progressLabel = document.getElementById("progress-label");
-  const roundProgress = document.getElementById("round-progress");
+  const startBtn = document.getElementById("start-btn");
+  const pauseBtn = document.getElementById("pause-btn");
+  const stopBtn = document.getElementById("stop-btn");
+  const clearBtn = document.getElementById("clear-btn");
+  const studioQuality = document.getElementById("studio-quality");
+  const studioSpeed = document.getElementById("studio-speed");
+  const changeImageBtn = document.getElementById("change-image-btn");
+  const downloadPngBtn = document.getElementById("download-png-btn");
+  const downloadBrushBtn = document.getElementById("download-brush-btn");
 
+  // Studio Right Inspector
+  const studioInspector = document.getElementById("studio-inspector");
+  const inspectorTabBtns = document.querySelectorAll(".inspector-tabs button[data-tab]");
+  const inspectorPanes = {
+    layers: document.getElementById("tab-layers"),
+    code: document.getElementById("tab-code"),
+    heatmap: document.getElementById("tab-heatmap"),
+  };
+  const studioPlanner = document.getElementById("studio-planner");
+  const studioMedium = document.getElementById("studio-medium");
+  const layerList = document.getElementById("layer-list");
   const activeCmdBanner = document.getElementById("active-cmd-banner");
   const codeEditor = document.getElementById("code-editor");
   const loadExampleBtn = document.getElementById("load-example-btn");
   const replayCodeBtn = document.getElementById("replay-code-btn");
   const copyCodeBtn = document.getElementById("copy-code-btn");
-  const layerList = document.getElementById("layer-list");
+  const worstRegionsLabel = document.getElementById("worst-regions-label");
 
-  // Settings DOM
+  // Settings
+  const resetSettingsBtn = document.getElementById("reset-settings-btn");
+  const mediumTiles = document.querySelectorAll(".medium-tile[data-medium]");
   const setPlanner = document.getElementById("set-planner");
   const setQuality = document.getElementById("set-quality");
   const setTargetSim = document.getElementById("set-target-sim");
   const setTargetSimVal = document.getElementById("set-target-sim-val");
-  const setMedium = document.getElementById("set-medium");
+  const setSaliency = document.getElementById("set-saliency");
+  const setSaliencyVal = document.getElementById("set-saliency-val");
   const setResolution = document.getElementById("set-resolution");
   const setSpeed = document.getElementById("set-speed");
-  const setShowCursor = document.getElementById("set-show-cursor");
   const setTheme = document.getElementById("set-theme");
+  const setShowCursor = document.getElementById("set-show-cursor");
   const setModel = document.getElementById("set-model");
   const setApiKey = document.getElementById("set-api-key");
   const setStyle = document.getElementById("set-style");
-  const resetSettingsBtn = document.getElementById("reset-settings-btn");
 
   // Renderers
   const heroRenderer = new BrushRenderer(heroCanvas, {
@@ -201,10 +216,9 @@ function formatCmdBanner(cmd) {
     cursorRingEl: document.getElementById("brush-cursor-ring"),
     showCursor: state.settings.showCursor,
     getSpeed: () => state.settings.speed,
-    onCommand: (cmd, idx, total, label) => {
-      activeCmdBanner.textContent = `Active command (${idx + 1}/${total}): ${formatCmdBanner(cmd)}`;
+    onCommand: (cmd, idx, total) => {
+      activeCmdBanner.textContent = `Active (${idx + 1}/${total}): ${formatCmdBanner(cmd)}`;
       roundProgress.style.width = `${Math.round(((idx + 1) / Math.max(1, total)) * 100)}%`;
-      progressLabel.textContent = `${label}: ${idx + 1}/${total}`;
     },
     onStroke: (count) => {
       metricStrokes.textContent = String(count);
@@ -212,9 +226,7 @@ function formatCmdBanner(cmd) {
     onHud: (brush) => {
       hudSwatch.style.background = brush.color;
       hudColor.textContent = brush.color;
-      hudStyle.textContent = brush.style;
       hudSize.textContent = `${Math.round(brush.size)}px`;
-      hudOpacity.textContent = `${Math.round(brush.opacity * 100)}%`;
     },
   });
 
@@ -222,30 +234,92 @@ function formatCmdBanner(cmd) {
   function applySettingsToUi() {
     const s = state.settings;
     document.documentElement.dataset.theme = s.theme;
+    themeToggleBtn.textContent = s.theme === "light" ? "Dark" : "Light";
     studioRenderer.showCursor = s.showCursor;
 
     studioQuality.value = s.quality;
     studioSpeed.value = s.speed;
     studioPlanner.value = s.planner;
+    studioMedium.value = s.medium;
 
     setPlanner.value = s.planner;
     setQuality.value = s.quality;
     setTargetSim.value = String(s.targetSimilarity);
     setTargetSimVal.textContent = `${Number(s.targetSimilarity).toFixed(1)}%`;
-    setMedium.value = s.medium;
+    setSaliency.value = String(s.saliencyBoost);
+    setSaliencyVal.textContent = `${Number(s.saliencyBoost).toFixed(1)}x`;
     setResolution.value = String(s.maxWidth);
     setSpeed.value = s.speed;
-    setShowCursor.checked = Boolean(s.showCursor);
     setTheme.value = s.theme;
+    setShowCursor.checked = Boolean(s.showCursor);
     setModel.value = s.model;
     setStyle.value = s.stylePrompt || "";
     setApiKey.value = state.apiKeyMemory;
+
+    mediumTiles.forEach((tile) => {
+      tile.setAttribute("aria-pressed", tile.dataset.medium === s.medium ? "true" : "false");
+    });
   }
 
   function updateSetting(key, value) {
     state.settings[key] = value;
     saveSettings(state.settings);
     applySettingsToUi();
+  }
+
+  // --- Tutorial 5-Layer Interactive Scrubber ---
+  function ensureTutorialSnapshots() {
+    if (state.tutorialSnapshots) return;
+    const w = 480;
+    const h = 360;
+    const sampleUrl = createSampleDataUrl("stilllife");
+    const img = new Image();
+    img.onload = () => {
+      const tCan = document.createElement("canvas");
+      tCan.width = w;
+      tCan.height = h;
+      const tCtx = tCan.getContext("2d", { willReadFrequently: true });
+      tCtx.drawImage(img, 0, 0, w, h);
+
+      const workCan = document.createElement("canvas");
+      workCan.width = w;
+      workCan.height = h;
+      const renderer = new BrushRenderer(workCan, { showCursor: false, getSpeed: () => "instant" });
+      renderer.clear("#FFFFFF");
+
+      const session = new PainterSession(tCan, workCan, 1.6);
+      const budgets = [30, 50, 80, 120, 180];
+      const snaps = [];
+
+      const runSync = async () => {
+        for (let i = 0; i < PAINT_LAYERS.length; i++) {
+          const layer = PAINT_LAYERS[i];
+          if (i > 0) session.syncFromCanvas(workCan);
+          const prog = session.planLayer(layer, budgets[i], "oil");
+          await renderer.executeProgram(prog, layer.name);
+          const m = computeMetricsAndHeatmap(tCan, workCan, null);
+          const snapImg = workCan.getContext("2d").getImageData(0, 0, w, h);
+          snaps.push({
+            layer,
+            similarity: m.similarity_pct,
+            strokes: renderer.strokeCount,
+            imageData: snapImg,
+          });
+        }
+        state.tutorialSnapshots = snaps;
+        renderTutorialScrubberFrame(parseInt(tutorialScrubber.value, 10));
+      };
+      runSync();
+    };
+    img.src = sampleUrl;
+  }
+
+  function renderTutorialScrubberFrame(layerNum) {
+    if (!state.tutorialSnapshots) return;
+    const idx = Math.max(0, Math.min(state.tutorialSnapshots.length - 1, layerNum - 1));
+    const snap = state.tutorialSnapshots[idx];
+    tutorialLayersCanvas.getContext("2d").putImageData(snap.imageData, 0, 0);
+    tutorialLayerReadout.textContent = `Layer ${snap.layer.id}: ${snap.layer.name} (${snap.similarity.toFixed(1)}% match • ${snap.strokes} strokes)`;
   }
 
   // --- Hash Router ---
@@ -261,6 +335,9 @@ function formatCmdBanner(cmd) {
     if (target === "home" && !state.heroStarted) {
       state.heroStarted = true;
       playHeroDemo();
+    }
+    if (target === "tutorial") {
+      ensureTutorialSnapshots();
     }
   }
 
@@ -281,7 +358,7 @@ function formatCmdBanner(cmd) {
     }
   }
 
-  // --- Layer Stack UI ---
+  // --- Studio Layer Stack & View Modes ---
   function buildLayerList(includePolish = false) {
     const layers = includePolish ? [...PAINT_LAYERS, POLISH_LAYER] : [...PAINT_LAYERS];
     layerList.innerHTML = layers
@@ -309,7 +386,6 @@ function formatCmdBanner(cmd) {
     if (statsText != null) row.querySelector(".layer-stats").textContent = statsText;
   }
 
-  // --- Status & Error Helpers ---
   function setStatus(label, kind = "") {
     statusBadge.textContent = label;
     statusBadge.className = "badge" + (kind ? ` ${kind}` : "");
@@ -337,20 +413,37 @@ function formatCmdBanner(cmd) {
   }
 
   function syncRevealImages() {
-    if (state.targetDataUrl) {
-      revealTargetImg.src = state.targetDataUrl;
-    }
+    if (state.targetDataUrl) revealTargetImg.src = state.targetDataUrl;
     revealPaintedImg.src = liveCanvas.toDataURL("image/png");
-    const stageRect = revealTargetImg.getBoundingClientRect();
-    if (stageRect.width > 0) {
-      revealPaintedImg.style.width = `${stageRect.width}px`;
-    }
+    const rect = revealTargetImg.getBoundingClientRect();
+    if (rect.width > 0) revealPaintedImg.style.width = `${rect.width}px`;
     const pct = `${revealRange.value}%`;
     revealOverlay.style.width = pct;
     revealPct.textContent = pct;
   }
 
-  // --- Image Loading into Studio ---
+  function setViewMode(mode) {
+    state.viewMode = mode;
+    viewModeBtns.forEach((b) => b.classList.toggle("active", b.dataset.view === mode));
+    if (mode === "split") {
+      stageGrid.style.display = "none";
+      revealCard.style.display = "flex";
+      syncRevealImages();
+    } else if (mode === "side") {
+      revealCard.style.display = "none";
+      stageGrid.style.display = "grid";
+      stageGrid.className = "stage-side-grid";
+      targetPanel.style.display = "block";
+      canvasSideHead.style.display = "flex";
+    } else {
+      revealCard.style.display = "none";
+      stageGrid.style.display = "block";
+      stageGrid.className = "canvas-mat";
+      targetPanel.style.display = "none";
+      canvasSideHead.style.display = "none";
+    }
+  }
+
   function resizeStudioCanvases(w, h) {
     liveCanvas.width = w;
     liveCanvas.height = h;
@@ -411,15 +504,15 @@ function formatCmdBanner(cmd) {
     homeGallery.innerHTML = state.gallery
       .map(
         (item, idx) => `
-      <div class="card gallery-item">
+      <div class="gallery-card">
         <img src="${item.paintedDataUrl}" alt="Painted artwork ${idx + 1}" />
         <div class="gallery-meta">
           <span><strong>${item.similarity.toFixed(1)}%</strong> match</span>
           <span>${item.strokes} strokes</span>
         </div>
         <div style="display:flex;gap:6px;">
-          <button type="button" data-gallery-open="${idx}" style="flex:1;font-size:12px;">Open Studio</button>
-          <a class="btn" href="${item.paintedDataUrl}" download="painting_${idx + 1}.png" style="font-size:12px;">PNG</a>
+          <button class="compact" type="button" data-gallery-open="${idx}" style="flex:1;">Open Studio</button>
+          <a class="btn compact" href="${item.paintedDataUrl}" download="painting_${idx + 1}.png">PNG</a>
         </div>
       </div>`,
       )
@@ -492,13 +585,13 @@ function formatCmdBanner(cmd) {
           metrics = computeMetricsAndHeatmap(targetCanvas, liveCanvas, diffCanvas);
           metricSimilarity.textContent = `${metrics.similarity_pct.toFixed(1)}%`;
           metricPsnr.textContent = `${metrics.psnr.toFixed(1)} dB`;
-          worstRegionsLabel.textContent = `Highest error: ${metrics.worst_regions.join(", ")}`;
+          worstRegionsLabel.textContent = `Highest error regions: ${metrics.worst_regions.join(", ")}`;
           updateLayerRow(r, "Done", `${metrics.similarity_pct.toFixed(1)}%`, "done");
           syncRevealImages();
           history.push(`Layer ${r}: ${metrics.similarity_pct.toFixed(2)}%`);
         }
       } else {
-        const session = new PainterSession(targetCanvas, liveCanvas);
+        const session = new PainterSession(targetCanvas, liveCanvas, state.settings.saliencyBoost);
         const layers = usePolish ? [...PAINT_LAYERS, POLISH_LAYER] : [...PAINT_LAYERS];
 
         for (let idx = 0; idx < layers.length; idx++) {
@@ -532,7 +625,7 @@ function formatCmdBanner(cmd) {
           metrics = computeMetricsAndHeatmap(targetCanvas, liveCanvas, diffCanvas);
           metricSimilarity.textContent = `${metrics.similarity_pct.toFixed(1)}%`;
           metricPsnr.textContent = `${metrics.psnr.toFixed(1)} dB`;
-          worstRegionsLabel.textContent = `Highest error: ${metrics.worst_regions.join(", ")}`;
+          worstRegionsLabel.textContent = `Highest error regions: ${metrics.worst_regions.join(", ")}`;
           updateLayerRow(
             layerDef.id,
             "Done",
@@ -545,10 +638,8 @@ function formatCmdBanner(cmd) {
 
       if (studioRenderer.aborted) {
         setStatus("Stopped", "paused");
-        progressLabel.textContent = "Stopped";
       } else {
         setStatus("Complete", "complete");
-        progressLabel.textContent = "Painting complete";
         roundProgress.style.width = "100%";
         state.gallery.unshift({
           targetDataUrl: state.targetDataUrl,
@@ -563,7 +654,6 @@ function formatCmdBanner(cmd) {
     } catch (err) {
       showStudioError(err.message || String(err));
       setStatus("Error", "error");
-      progressLabel.textContent = "Error";
     } finally {
       setRunningUi(false);
       studioRenderer.updateCursor(0, 0, false);
@@ -590,7 +680,6 @@ function formatCmdBanner(cmd) {
         syncRevealImages();
       }
       setStatus(studioRenderer.aborted ? "Stopped" : "Complete", studioRenderer.aborted ? "paused" : "complete");
-      progressLabel.textContent = studioRenderer.aborted ? "Stopped" : "Replay complete";
     } catch (err) {
       showStudioError(err.message || String(err));
       setStatus("Error", "error");
@@ -603,9 +692,16 @@ function formatCmdBanner(cmd) {
   // --- Wire Events ---
   window.addEventListener("hashchange", handleHashChange);
 
+  themeToggleBtn.addEventListener("click", () => {
+    updateSetting("theme", state.settings.theme === "light" ? "dark" : "light");
+  });
+
   heroReplayBtn.addEventListener("click", playHeroDemo);
 
-  // Tutorial Sandbox
+  // Tutorial
+  tutorialScrubber.addEventListener("input", () => {
+    renderTutorialScrubberFrame(parseInt(tutorialScrubber.value, 10));
+  });
   tutorialCode.value = TUTORIAL_SNIPPETS.full;
   snippetBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -630,9 +726,9 @@ function formatCmdBanner(cmd) {
     tutorialRenderer.clear("#FFFFFF");
     tutorialStatus.textContent = "Cleared";
   });
-  tutorialTrySunsetBtn.addEventListener("click", () => {
+  tutorialTryStilllifeBtn.addEventListener("click", () => {
     window.location.hash = "#new";
-    openImageInStudio(createSampleDataUrl("sunset"));
+    openImageInStudio(createSampleDataUrl("stilllife"));
   });
 
   // New Image Picker
@@ -674,9 +770,11 @@ function formatCmdBanner(cmd) {
     buildLayerList(false);
     codeEditor.value = SUNSET_EXAMPLE_BRUSH;
     startBtn.disabled = !state.targetImage;
+    inspectorTabBtns.forEach((b) => b.classList.toggle("active", b.dataset.tab === "code"));
+    Object.entries(inspectorPanes).forEach(([k, p]) => p.classList.toggle("active", k === "code"));
   });
 
-  // Studio Bar Controls
+  // Studio Bar & Inspector
   startBtn.addEventListener("click", startPaintingToCompletion);
   pauseBtn.addEventListener("click", () => {
     if (!state.running) return;
@@ -700,7 +798,6 @@ function formatCmdBanner(cmd) {
     metricSimilarity.textContent = "--";
     metricPsnr.textContent = "--";
     roundProgress.style.width = "0%";
-    progressLabel.textContent = "Cleared";
     setStatus("Ready");
   });
   changeImageBtn.addEventListener("click", () => {
@@ -715,23 +812,21 @@ function formatCmdBanner(cmd) {
   });
   studioSpeed.addEventListener("change", () => updateSetting("speed", studioSpeed.value));
   studioPlanner.addEventListener("change", () => updateSetting("planner", studioPlanner.value));
+  studioMedium.addEventListener("change", () => updateSetting("medium", studioMedium.value));
 
   viewModeBtns.forEach((btn) => {
+    btn.addEventListener("click", () => setViewMode(btn.dataset.view));
+  });
+
+  toggleInspectorBtn.addEventListener("click", () => {
+    studioInspector.classList.toggle("collapsed");
+  });
+
+  inspectorTabBtns.forEach((btn) => {
     btn.addEventListener("click", () => {
-      viewModeBtns.forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      const mode = btn.dataset.view;
-      if (mode === "reveal") {
-        stageGrid.style.display = "none";
-        revealCard.style.display = "flex";
-        syncRevealImages();
-      } else {
-        revealCard.style.display = "none";
-        stageGrid.style.display = "grid";
-        stageGrid.className = "stage-grid" + (mode === "canvas" ? " single" : mode === "triple" ? " triple" : "");
-        targetPanel.style.display = mode === "canvas" ? "none" : "flex";
-        diffPanel.style.display = mode === "triple" ? "flex" : "none";
-      }
+      const targetTab = btn.dataset.tab;
+      inspectorTabBtns.forEach((b) => b.classList.toggle("active", b.dataset.tab === targetTab));
+      Object.entries(inspectorPanes).forEach(([k, pane]) => pane.classList.toggle("active", k === targetTab));
     });
   });
 
@@ -770,14 +865,17 @@ function formatCmdBanner(cmd) {
   });
 
   // Settings Events
+  mediumTiles.forEach((tile) => {
+    tile.addEventListener("click", () => updateSetting("medium", tile.dataset.medium));
+  });
   setPlanner.addEventListener("change", () => updateSetting("planner", setPlanner.value));
   setQuality.addEventListener("change", () => updateSetting("quality", setQuality.value));
   setTargetSim.addEventListener("input", () => updateSetting("targetSimilarity", parseFloat(setTargetSim.value)));
-  setMedium.addEventListener("change", () => updateSetting("medium", setMedium.value));
+  setSaliency.addEventListener("input", () => updateSetting("saliencyBoost", parseFloat(setSaliency.value)));
   setResolution.addEventListener("change", () => updateSetting("maxWidth", parseInt(setResolution.value, 10)));
   setSpeed.addEventListener("change", () => updateSetting("speed", setSpeed.value));
-  setShowCursor.addEventListener("change", () => updateSetting("showCursor", setShowCursor.checked));
   setTheme.addEventListener("change", () => updateSetting("theme", setTheme.value));
+  setShowCursor.addEventListener("change", () => updateSetting("showCursor", setShowCursor.checked));
   setModel.addEventListener("change", () => updateSetting("model", setModel.value));
   setStyle.addEventListener("input", () => updateSetting("stylePrompt", setStyle.value));
   setApiKey.addEventListener("input", () => {
@@ -793,5 +891,6 @@ function formatCmdBanner(cmd) {
   // Init
   applySettingsToUi();
   tutorialRenderer.clear("#FFFFFF");
+  setViewMode("canvas");
   handleHashChange();
 })();

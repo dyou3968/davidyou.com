@@ -1,4 +1,7 @@
-// 5-layer paint-to-completion engine, visual metrics/heatmap, 60 FPS brush renderer, and Gemini REST planner.
+// High-fidelity 5-layer paint-to-completion engine:
+// 1. Perceptual redmean color distance + edge/detail saliency weighting
+// 2. Scale-matched 2D integral-image error + Top-K candidate search with adaptive shrinking
+// 3. Closed-form least-squares optimal paint color (c*) over each stroke's alpha footprint
 
 import {
   clamp01,
@@ -13,7 +16,7 @@ export const PAINT_LAYERS = [
   { id: 2, name: "Broad Forms", sizeMax: 44, sizeMin: 24, defaultBrush: "soft", fillBg: false },
   { id: 3, name: "Midtone Structure", sizeMax: 23, sizeMin: 13, defaultBrush: "round", fillBg: false },
   { id: 4, name: "Contour & Edges", sizeMax: 12, sizeMin: 6.5, defaultBrush: "round", fillBg: false },
-  { id: 5, name: "Fine Details & Highlights", sizeMax: 6, sizeMin: 2.6, defaultBrush: "round", fillBg: false },
+  { id: 5, name: "Fine Details & Highlights", sizeMax: 6.0, sizeMin: 2.6, defaultBrush: "round", fillBg: false },
 ];
 
 export const POLISH_LAYER = {
@@ -28,21 +31,21 @@ export const POLISH_LAYER = {
 export const QUALITY_PRESETS = {
   sketch: {
     label: "Quick Sketch",
-    layerStrokes: [28, 36, 45, 55, 65],
+    layerStrokes: [35, 50, 70, 95, 110],
     polishStrokes: 0,
-    targetSimilarity: 89.0,
+    targetSimilarity: 91.0,
   },
   full: {
     label: "Full Painting",
-    layerStrokes: [45, 70, 110, 160, 220],
-    polishStrokes: 120,
-    targetSimilarity: 94.5,
+    layerStrokes: [50, 85, 140, 220, 320],
+    polishStrokes: 180,
+    targetSimilarity: 95.5,
   },
   complete: {
     label: "Complete Masterpiece",
-    layerStrokes: [55, 95, 165, 280, 460],
-    polishStrokes: 380,
-    targetSimilarity: 96.5,
+    layerStrokes: [60, 110, 210, 380, 620],
+    polishStrokes: 520,
+    targetSimilarity: 97.2,
   },
 };
 
@@ -62,8 +65,8 @@ const GRID_NAMES = [
 const SPEED_CONFIG = {
   cinematic: { pxPerFrame: 4, maxBatch: 1 },
   normal: { pxPerFrame: 14, maxBatch: 1 },
-  fast: { pxPerFrame: 38, maxBatch: 3 },
-  turbo: { pxPerFrame: 95, maxBatch: 12 },
+  fast: { pxPerFrame: 38, maxBatch: 4 },
+  turbo: { pxPerFrame: 95, maxBatch: 14 },
   instant: { pxPerFrame: 999999, maxBatch: 9999 },
 };
 
@@ -76,6 +79,14 @@ export function fitDimensions(origW, origH, maxW = 640, maxH = 480) {
   w = Math.min(maxW, Math.max(160, w - (w % 2)));
   h = Math.min(maxH, Math.max(160, h - (h % 2)));
   return [w, h];
+}
+
+function perceptualSqErr(r1, g1, b1, r2, g2, b2) {
+  const rm = (r1 + r2) * 0.5;
+  const dr = r1 - r2;
+  const dg = g1 - g2;
+  const db = b1 - b2;
+  return ((2.0 + rm / 256.0) * dr * dr + 4.0 * dg * dg + (2.0 + (255.0 - rm) / 256.0) * db * db) / 9.0;
 }
 
 export function computeMetricsAndHeatmap(targetCanvas, liveCanvas, diffCanvas = null) {
@@ -183,17 +194,20 @@ export function computeMetricsAndHeatmap(targetCanvas, liveCanvas, diffCanvas = 
   };
 }
 
-// --- High-Speed In-Memory Typed-Array Layer Planner ---
+// --- High-Speed In-Memory Precision Layer Planner ---
 export class PainterSession {
-  constructor(targetCanvas, liveCanvas) {
+  constructor(targetCanvas, liveCanvas, saliencyBoost = 1.6) {
     this.w = targetCanvas.width;
     this.h = targetCanvas.height;
+    this.saliencyBoost = Number.isFinite(Number(saliencyBoost)) ? Math.max(0, Number(saliencyBoost)) : 1.6;
+
     const tCtx = targetCanvas.getContext("2d", { willReadFrequently: true });
     this.targetData = new Uint8ClampedArray(tCtx.getImageData(0, 0, this.w, this.h).data);
     this.simData = new Uint8ClampedArray(this.w * this.h * 4);
     this.errMap = new Float32Array(this.w * this.h);
+    this.integralErr = new Float64Array((this.w + 1) * (this.h + 1));
 
-    // Precompute luminance gradients once
+    // Precompute luminance gradients + edge/detail saliency weights
     const len = this.w * this.h;
     const gray = new Float32Array(len);
     for (let i = 0; i < len; i++) {
@@ -202,14 +216,20 @@ export class PainterSession {
     }
     this.gx = new Float32Array(len);
     this.gy = new Float32Array(len);
+    this.saliency = new Float32Array(len);
     for (let y = 0; y < this.h; y++) {
       const ym = Math.max(0, y - 1);
       const yp = Math.min(this.h - 1, y + 1);
       for (let x = 0; x < this.w; x++) {
         const xm = Math.max(0, x - 1);
         const xp = Math.min(this.w - 1, x + 1);
-        this.gx[y * this.w + x] = (gray[y * this.w + xp] - gray[y * this.w + xm]) * (xp === xm ? 1 : 0.5);
-        this.gy[y * this.w + x] = (gray[yp * this.w + x] - gray[ym * this.w + x]) * (yp === ym ? 1 : 0.5);
+        const idx = y * this.w + x;
+        const dx = (gray[y * this.w + xp] - gray[y * this.w + xm]) * (xp === xm ? 1 : 0.5);
+        const dy = (gray[yp * this.w + x] - gray[ym * this.w + x]) * (yp === ym ? 1 : 0.5);
+        this.gx[idx] = dx;
+        this.gy[idx] = dy;
+        const mag = Math.hypot(dx, dy);
+        this.saliency[idx] = 1.0 + this.saliencyBoost * Math.min(1.0, mag / 55.0);
       }
     }
 
@@ -227,11 +247,46 @@ export class PainterSession {
     const len = this.w * this.h;
     for (let i = 0; i < len; i++) {
       const p = i * 4;
-      const dr = this.targetData[p] - this.simData[p];
-      const dg = this.targetData[p + 1] - this.simData[p + 1];
-      const db = this.targetData[p + 2] - this.simData[p + 2];
-      this.errMap[i] = (dr * dr + dg * dg + db * db) / 3.0;
+      this.errMap[i] = perceptualSqErr(
+        this.targetData[p],
+        this.targetData[p + 1],
+        this.targetData[p + 2],
+        this.simData[p],
+        this.simData[p + 1],
+        this.simData[p + 2],
+      );
     }
+  }
+
+  _rebuildIntegralErr(useSaliency) {
+    const stride = this.w + 1;
+    const sat = this.integralErr;
+    sat.fill(0);
+    for (let y = 0; y < this.h; y++) {
+      let rowSum = 0;
+      const errRow = y * this.w;
+      const satRow = (y + 1) * stride;
+      const prevRow = y * stride;
+      for (let x = 0; x < this.w; x++) {
+        const idx = errRow + x;
+        const val = useSaliency ? this.errMap[idx] * this.saliency[idx] : this.errMap[idx];
+        rowSum += val;
+        sat[satRow + x + 1] = sat[prevRow + x + 1] + rowSum;
+      }
+    }
+  }
+
+  _boxMeanErr(cx, cy, halfBox) {
+    const x0 = Math.max(0, cx - halfBox);
+    const y0 = Math.max(0, cy - halfBox);
+    const x1 = Math.min(this.w, cx + halfBox + 1);
+    const y1 = Math.min(this.h, cy + halfBox + 1);
+    const area = (x1 - x0) * (y1 - y0);
+    if (area <= 0) return 0;
+    const stride = this.w + 1;
+    const sat = this.integralErr;
+    const sum = sat[y1 * stride + x1] - sat[y0 * stride + x1] - sat[y1 * stride + x0] + sat[y0 * stride + x0];
+    return sum / area;
   }
 
   _sampleMedianBg() {
@@ -268,10 +323,14 @@ export class PainterSession {
       this.simData[p + 1] = g;
       this.simData[p + 2] = b;
       this.simData[p + 3] = 255;
-      const dr = this.targetData[p] - r;
-      const dg = this.targetData[p + 1] - g;
-      const db = this.targetData[p + 2] - b;
-      this.errMap[i] = (dr * dr + dg * dg + db * db) / 3.0;
+      this.errMap[i] = perceptualSqErr(
+        this.targetData[p],
+        this.targetData[p + 1],
+        this.targetData[p + 2],
+        r,
+        g,
+        b,
+      );
     }
   }
 
@@ -299,11 +358,80 @@ export class PainterSession {
     return stamps;
   }
 
+  _traceContourPoints(cx, cy, pxSize, layerId, attemptSeed, forceDab) {
+    if (forceDab || pxSize < 3.0) {
+      return [{ x: clamp01(cx / this.w), y: clamp01(cy / this.h) }];
+    }
+    const layerRatio = Math.max(0.18, 1.0 - (layerId - 1) * 0.16);
+    const lengthPx = Math.max(pxSize * 1.35, Math.min(this.w, this.h) * 0.12 * layerRatio);
+    let tx = -this.gy[cy * this.w + cx];
+    let ty = this.gx[cy * this.w + cx];
+    const norm = Math.hypot(tx, ty);
+    if (norm < 1e-3) {
+      const angle = (attemptSeed * 0.61803398875) * Math.PI;
+      tx = Math.cos(angle);
+      ty = Math.sin(angle);
+    } else {
+      tx /= norm;
+      ty /= norm;
+    }
+
+    const stepLen = Math.max(2.2, lengthPx / 3.0);
+    const cp = (cy * this.w + cx) * 4;
+    const tr0 = this.targetData[cp];
+    const tg0 = this.targetData[cp + 1];
+    const tb0 = this.targetData[cp + 2];
+    const colorDist = (ix, iy) => {
+      const p = (iy * this.w + ix) * 4;
+      return Math.hypot(this.targetData[p] - tr0, this.targetData[p + 1] - tg0, this.targetData[p + 2] - tb0);
+    };
+
+    const forwardPts = [];
+    let fx = cx;
+    let fy = cy;
+    let fcx = tx;
+    let fcy = ty;
+    for (let s = 0; s < 2; s++) {
+      const nx = Math.max(0, Math.min(this.w - 1, fx + fcx * stepLen));
+      const ny = Math.max(0, Math.min(this.h - 1, fy + fcy * stepLen));
+      const ix = Math.round(nx);
+      const iy = Math.round(ny);
+      if (colorDist(ix, iy) > 38.0) break;
+      forwardPts.push({ x: nx, y: ny });
+      fx = nx;
+      fy = ny;
+      const ntx = -this.gy[iy * this.w + ix];
+      const nty = this.gx[iy * this.w + ix];
+      const nn = Math.hypot(ntx, nty);
+      if (nn > 1e-3 && ntx * fcx + nty * fcy > 0) {
+        fcx = ntx / nn;
+        fcy = nty / nn;
+      }
+    }
+
+    const backwardPts = [];
+    let bx = cx;
+    let by = cy;
+    for (let s = 0; s < 2; s++) {
+      const nx = Math.max(0, Math.min(this.w - 1, bx - tx * stepLen));
+      const ny = Math.max(0, Math.min(this.h - 1, by - ty * stepLen));
+      const ix = Math.round(nx);
+      const iy = Math.round(ny);
+      if (colorDist(ix, iy) > 38.0) break;
+      backwardPts.push({ x: nx, y: ny });
+      bx = nx;
+      by = ny;
+    }
+
+    const orderedPx = [...backwardPts.reverse(), { x: cx, y: cy }, ...forwardPts];
+    return orderedPx.map((p) => ({ x: clamp01(p.x / this.w), y: clamp01(p.y / this.h) }));
+  }
+
   /**
-   * Monotonic acceptance test over the stroke's tight bounding box.
-   * Only commits the stroke to simData + errMap if it strictly reduces total squared error.
+   * Closed-form least-squares optimal color c* + exact perceptual ΔE evaluation
+   * over the candidate stroke's tight bounding box.
    */
-  _tryCommitStroke(points, colorHex, pxSize, opacity, isSoft) {
+  _evaluateCandidate(points, pxSize, opacity, isSoft, useSaliency) {
     const radius = Math.max(0.8, pxSize / 2);
     const stamps = this._buildStrokeStamps(points, radius);
     let minX = this.w - 1;
@@ -322,7 +450,7 @@ export class PainterSession {
     maxX = Math.min(this.w - 1, maxX);
     minY = Math.max(0, minY);
     maxY = Math.min(this.h - 1, maxY);
-    if (minX > maxX || minY > maxY) return false;
+    if (minX > maxX || minY > maxY) return null;
 
     const bw = maxX - minX + 1;
     const bh = maxY - minY + 1;
@@ -354,9 +482,32 @@ export class PainterSession {
       }
     }
 
-    const { r: cr, g: cg, b: cb } = hexToRgb(colorHex);
-    let deltaErr = 0;
+    // Closed-form optimal RGB c* = sum(a_i * (target_i - (1 - a_i) * sim_i)) / sum(a_i^2)
+    let numR = 0;
+    let numG = 0;
+    let numB = 0;
+    let denom = 0;
+    for (let py = minY; py <= maxY; py++) {
+      const rowOff = (py - minY) * bw;
+      for (let px = minX; px <= maxX; px++) {
+        const a = alphaMask[rowOff + (px - minX)];
+        if (a <= 0.005) continue;
+        const p = (py * this.w + px) * 4;
+        const inv = 1.0 - a;
+        numR += a * (this.targetData[p] - inv * this.simData[p]);
+        numG += a * (this.targetData[p + 1] - inv * this.simData[p + 1]);
+        numB += a * (this.targetData[p + 2] - inv * this.simData[p + 2]);
+        denom += a * a;
+      }
+    }
+    if (denom < 1e-4) return null;
 
+    const cr = Math.max(0, Math.min(255, Math.round(numR / denom)));
+    const cg = Math.max(0, Math.min(255, Math.round(numG / denom)));
+    const cb = Math.max(0, Math.min(255, Math.round(numB / denom)));
+    const colorHex = rgbToHex(cr, cg, cb);
+
+    let deltaErr = 0;
     for (let py = minY; py <= maxY; py++) {
       const rowOff = (py - minY) * bw;
       for (let px = minX; px <= maxX; px++) {
@@ -369,16 +520,25 @@ export class PainterSession {
         const ng = this.simData[p + 1] * inv + cg * a;
         const nb = this.simData[p + 2] * inv + cb * a;
 
-        const dr = this.targetData[p] - nr;
-        const dg = this.targetData[p + 1] - ng;
-        const db = this.targetData[p + 2] - nb;
-        const afterErr = (dr * dr + dg * dg + db * db) / 3.0;
-        deltaErr += this.errMap[pix] - afterErr;
+        const afterErr = perceptualSqErr(
+          this.targetData[p],
+          this.targetData[p + 1],
+          this.targetData[p + 2],
+          nr,
+          ng,
+          nb,
+        );
+        const weight = useSaliency ? this.saliency[pix] : 1.0;
+        deltaErr += (this.errMap[pix] - afterErr) * weight;
       }
     }
 
-    if (deltaErr <= 0) return false;
+    if (deltaErr <= 0) return null;
+    return { deltaErr, colorHex, cr, cg, cb, minX, maxX, minY, maxY, bw, alphaMask, points };
+  }
 
+  _commitCandidate(cand) {
+    const { cr, cg, cb, minX, maxX, minY, maxY, bw, alphaMask } = cand;
     for (let py = minY; py <= maxY; py++) {
       const rowOff = (py - minY) * bw;
       for (let px = minX; px <= maxX; px++) {
@@ -393,19 +553,56 @@ export class PainterSession {
         this.simData[p] = nr;
         this.simData[p + 1] = ng;
         this.simData[p + 2] = nb;
-        const dr = this.targetData[p] - nr;
-        const dg = this.targetData[p + 1] - ng;
-        const db = this.targetData[p + 2] - nb;
-        this.errMap[pix] = (dr * dr + dg * dg + db * db) / 3.0;
+        this.errMap[pix] = perceptualSqErr(
+          this.targetData[p],
+          this.targetData[p + 1],
+          this.targetData[p + 2],
+          nr,
+          ng,
+          nb,
+        );
       }
     }
-    return true;
+  }
+
+  _findTopKPeaks(halfBox, stride, jx, jy, k = 12, minSepPx = 4) {
+    const peaks = [];
+    const minSep2 = minSepPx * minSepPx;
+
+    for (let y = jy; y < this.h; y += stride) {
+      for (let x = jx; x < this.w; x += stride) {
+        const err = this._boxMeanErr(x, y, halfBox);
+        if (err < 12.0) continue;
+        if (peaks.length >= k && err <= peaks[peaks.length - 1].err) continue;
+
+        let tooClose = false;
+        for (let i = 0; i < peaks.length; i++) {
+          const dx = peaks[i].x - x;
+          const dy = peaks[i].y - y;
+          if (dx * dx + dy * dy < minSep2) {
+            tooClose = true;
+            if (err > peaks[i].err) {
+              peaks[i] = { x, y, err };
+              peaks.sort((a, b) => b.err - a.err);
+            }
+            break;
+          }
+        }
+        if (tooClose) continue;
+
+        peaks.push({ x, y, err });
+        peaks.sort((a, b) => b.err - a.err);
+        if (peaks.length > k) peaks.pop();
+      }
+    }
+    return peaks;
   }
 
   planLayer(layerDef, maxStrokes, mediumKey = "oil") {
     const medium = BRUSH_MEDIUMS[mediumKey] || BRUSH_MEDIUMS.oil;
     const scale = this.w / 800.0;
     const commands = [];
+    const useSaliency = layerDef.id >= 3;
 
     if (layerDef.fillBg) {
       const bgHex = this._sampleMedianBg();
@@ -413,154 +610,83 @@ export class PainterSession {
       this._fillSim(bgHex);
     }
 
+    this._rebuildIntegralErr(useSaliency);
+
     let lastColor = null;
     let lastSize = null;
     let lastStyle = null;
     let acceptedStrokes = 0;
-
-    // Allow a small retry budget for rejected strokes so each layer delivers rich progress
-    const maxAttempts = Math.round(maxStrokes * 1.45);
     let skippedStreak = 0;
+    const maxAttempts = Math.round(maxStrokes * 1.4);
 
     for (let attempt = 0; attempt < maxAttempts && acceptedStrokes < maxStrokes; attempt++) {
       const frac = acceptedStrokes / Math.max(1, maxStrokes - 1);
-      const canonSize = Number((layerDef.sizeMax - (layerDef.sizeMax - layerDef.sizeMin) * frac).toFixed(1));
-      const pxSize = Math.max(1.6, canonSize * scale);
+      let canonSize = Number((layerDef.sizeMax - (layerDef.sizeMax - layerDef.sizeMin) * frac).toFixed(1));
+      let pxSize = Math.max(1.6, canonSize * scale);
       const style = layerDef.id <= 2 ? medium.earlyStyle : medium.detailStyle;
       const opacity = medium.opacity;
+      const isSoft = style === "soft";
 
-      // Dynamic stride shrinks with brush size so fine details are never missed
-      const stride = Math.max(2, Math.min(12, Math.floor(pxSize * 0.45)));
+      if (acceptedStrokes > 0 && acceptedStrokes % 24 === 0) {
+        this._rebuildIntegralErr(useSaliency);
+      }
+
+      const halfBox = Math.max(1, Math.round(pxSize * 0.55));
+      const stride = Math.max(2, Math.min(10, Math.floor(pxSize * 0.45)));
       const jx = (attempt * 7) % stride;
       const jy = (attempt * 13) % stride;
+      const minSep = Math.max(3, pxSize * 0.65);
 
-      let bestErr = -1;
-      let bestX = Math.floor(this.w / 2);
-      let bestY = Math.floor(this.h / 2);
+      const peaks = this._findTopKPeaks(halfBox, stride, jx, jy, 12, minSep);
+      if (!peaks.length) break;
 
-      for (let y = jy; y < this.h; y += stride) {
-        const row = y * this.w;
-        for (let x = jx; x < this.w; x += stride) {
-          const err = this.errMap[row + x];
-          if (err > bestErr) {
-            bestErr = err;
-            bestX = x;
-            bestY = y;
+      let bestCand = null;
+      let chosenSize = canonSize;
+
+      for (let pIdx = 0; pIdx < peaks.length; pIdx++) {
+        const pk = peaks[pIdx];
+        const pts = this._traceContourPoints(pk.x, pk.y, pxSize, layerDef.id, attempt + pIdx, medium.forceDab);
+        const cand = this._evaluateCandidate(pts, pxSize, opacity, isSoft, useSaliency);
+        if (cand && (!bestCand || cand.deltaErr > bestCand.deltaErr)) {
+          bestCand = cand;
+        }
+      }
+
+      // Adaptive brush shrinking if full-size stroke spilled over a boundary
+      if (!bestCand && canonSize > 3.2) {
+        const shrunkCanon = Number(Math.max(2.0, canonSize * 0.55).toFixed(1));
+        const shrunkPx = Math.max(1.4, shrunkCanon * scale);
+        for (let pIdx = 0; pIdx < Math.min(6, peaks.length); pIdx++) {
+          const pk = peaks[pIdx];
+          const dabPts = [{ x: clamp01(pk.x / this.w), y: clamp01(pk.y / this.h) }];
+          const cand = this._evaluateCandidate(dabPts, shrunkPx, opacity, isSoft, useSaliency);
+          if (cand && (!bestCand || cand.deltaErr > bestCand.deltaErr)) {
+            bestCand = cand;
+            chosenSize = shrunkCanon;
           }
         }
       }
 
-      if (bestErr < 14.0) break;
-
-      const patchR = Math.max(1, Math.floor(pxSize * 0.35));
-      let sr = 0;
-      let sg = 0;
-      let sb = 0;
-      let cnt = 0;
-      for (let py = Math.max(0, bestY - patchR); py <= Math.min(this.h - 1, bestY + patchR); py++) {
-        for (let px = Math.max(0, bestX - patchR); px <= Math.min(this.w - 1, bestX + patchR); px++) {
-          const p = (py * this.w + px) * 4;
-          sr += this.targetData[p];
-          sg += this.targetData[p + 1];
-          sb += this.targetData[p + 2];
-          cnt++;
-        }
-      }
-      const colorHex = rgbToHex(sr / cnt, sg / cnt, sb / cnt);
-
-      let normPts;
-      if (medium.forceDab || pxSize < 3.2) {
-        normPts = [{ x: clamp01(bestX / this.w), y: clamp01(bestY / this.h) }];
-      } else {
-        const layerRatio = Math.max(0.18, 1.0 - (layerDef.id - 1) * 0.16);
-        const lengthPx = Math.max(pxSize * 1.35, Math.min(this.w, this.h) * 0.12 * layerRatio);
-        let tx = -this.gy[bestY * this.w + bestX];
-        let ty = this.gx[bestY * this.w + bestX];
-        const norm = Math.hypot(tx, ty);
-        if (norm < 1e-3) {
-          const angle = (attempt * 0.61803398875) * Math.PI;
-          tx = Math.cos(angle);
-          ty = Math.sin(angle);
-        } else {
-          tx /= norm;
-          ty /= norm;
-        }
-
-        const stepLen = Math.max(2.5, lengthPx / 3.0);
-        const cp = (bestY * this.w + bestX) * 4;
-        const tr0 = this.targetData[cp];
-        const tg0 = this.targetData[cp + 1];
-        const tb0 = this.targetData[cp + 2];
-        const colorDist = (ix, iy) => {
-          const p = (iy * this.w + ix) * 4;
-          return Math.hypot(this.targetData[p] - tr0, this.targetData[p + 1] - tg0, this.targetData[p + 2] - tb0);
-        };
-
-        const forwardPts = [];
-        let fx = bestX;
-        let fy = bestY;
-        let fcx = tx;
-        let fcy = ty;
-        for (let s = 0; s < 2; s++) {
-          const nx = Math.max(0, Math.min(this.w - 1, fx + fcx * stepLen));
-          const ny = Math.max(0, Math.min(this.h - 1, fy + fcy * stepLen));
-          const ix = Math.round(nx);
-          const iy = Math.round(ny);
-          if (colorDist(ix, iy) > 42.0) break;
-          forwardPts.push({ x: nx, y: ny });
-          fx = nx;
-          fy = ny;
-          const ntx = -this.gy[iy * this.w + ix];
-          const nty = this.gx[iy * this.w + ix];
-          const nn = Math.hypot(ntx, nty);
-          if (nn > 1e-3 && ntx * fcx + nty * fcy > 0) {
-            fcx = ntx / nn;
-            fcy = nty / nn;
-          }
-        }
-
-        const backwardPts = [];
-        let bx = bestX;
-        let by = bestY;
-        for (let s = 0; s < 2; s++) {
-          const nx = Math.max(0, Math.min(this.w - 1, bx - tx * stepLen));
-          const ny = Math.max(0, Math.min(this.h - 1, by - ty * stepLen));
-          const ix = Math.round(nx);
-          const iy = Math.round(ny);
-          if (colorDist(ix, iy) > 42.0) break;
-          backwardPts.push({ x: nx, y: ny });
-          bx = nx;
-          by = ny;
-        }
-
-        const orderedPx = [...backwardPts.reverse(), { x: bestX, y: bestY }, ...forwardPts];
-        normPts = orderedPx.map((p) => ({ x: clamp01(p.x / this.w), y: clamp01(p.y / this.h) }));
-      }
-
-      let committed = this._tryCommitStroke(normPts, colorHex, pxSize, opacity, style === "soft");
-      if (!committed && normPts.length > 1) {
-        // Fallback to precise dab at peak error pixel
-        normPts = [{ x: clamp01(bestX / this.w), y: clamp01(bestY / this.h) }];
-        committed = this._tryCommitStroke(normPts, colorHex, pxSize, opacity, style === "soft");
-      }
-
-      if (!committed) {
+      if (!bestCand) {
         skippedStreak++;
-        if (skippedStreak > 24) break;
+        if (skippedStreak > 16) break;
         continue;
       }
+
       skippedStreak = 0;
+      this._commitCandidate(bestCand);
       acceptedStrokes++;
 
-      if (colorHex !== lastColor) {
-        commands.push({ op: "set_color", color: colorHex });
-        lastColor = colorHex;
+      if (bestCand.colorHex !== lastColor) {
+        commands.push({ op: "set_color", color: bestCand.colorHex });
+        lastColor = bestCand.colorHex;
       }
-      if (lastSize !== canonSize || lastStyle !== style) {
-        commands.push({ op: "set_brush", size: canonSize, opacity, style });
-        lastSize = canonSize;
+      if (lastSize !== chosenSize || lastStyle !== style) {
+        commands.push({ op: "set_brush", size: chosenSize, opacity, style });
+        lastSize = chosenSize;
         lastStyle = style;
       }
+      const normPts = bestCand.points;
       if (normPts.length === 1) {
         commands.push({ op: "dab", x: normPts[0].x, y: normPts[0].y });
       } else {
@@ -569,8 +695,8 @@ export class PainterSession {
     }
 
     return {
-      critique: `Layer ${layerDef.id} (${layerDef.name}): ${acceptedStrokes} monotonic strokes.`,
-      plan: `Brush size ${layerDef.sizeMin}-${layerDef.sizeMax} using ${medium.label}.`,
+      critique: `Layer ${layerDef.id} (${layerDef.name}): ${acceptedStrokes} optimal-color strokes.`,
+      plan: `Scale-matched integral peaks + c* color (${layerDef.sizeMin}-${layerDef.sizeMax}px, ${medium.label}).`,
       commands,
       strokeCount: acceptedStrokes,
     };
@@ -951,7 +1077,7 @@ export async function planGeminiRound({
   diffCanvas,
 }) {
   if (!apiKey) {
-    throw new Error("Please enter your GEMINI_API_KEY in Settings (or switch Planner to Greedy In-Browser).");
+    throw new Error("Please enter your GEMINI_API_KEY in Settings (or switch Planner to In-Browser Complete).");
   }
   const parts = [
     `Painting Round ${roundIdx} of ${totalRounds}.`,
@@ -1061,27 +1187,23 @@ export function createSampleDataUrl(kind) {
     c.closePath();
     c.fill();
   } else if (kind === "stilllife") {
-    // Painterly still life: warm backdrop, ceramic vase, citrus & shadows
     const bg = c.createLinearGradient(0, 0, 640, 340);
     bg.addColorStop(0, "#2f3e46");
     bg.addColorStop(1, "#52796f");
     c.fillStyle = bg;
     c.fillRect(0, 0, 640, 335);
 
-    // Table surface
     const table = c.createLinearGradient(0, 335, 0, 480);
     table.addColorStop(0, "#b07d56");
     table.addColorStop(1, "#6f4528");
     c.fillStyle = table;
     c.fillRect(0, 335, 640, 145);
 
-    // Table cast shadows
     c.fillStyle = "rgba(25, 18, 12, 0.38)";
     c.beginPath();
     c.ellipse(355, 388, 130, 26, 0, 0, Math.PI * 2);
     c.fill();
 
-    // Ceramic vase
     const vase = c.createRadialGradient(280, 215, 15, 305, 255, 115);
     vase.addColorStop(0, "#f4e9cd");
     vase.addColorStop(0.55, "#457b9d");
@@ -1095,13 +1217,11 @@ export function createSampleDataUrl(kind) {
     c.closePath();
     c.fill();
 
-    // Vase rim
     c.fillStyle = "#a8dadc";
     c.beginPath();
     c.ellipse(310, 140, 36, 10, 0, 0, Math.PI * 2);
     c.fill();
 
-    // Botanical stems & blossoms
     c.strokeStyle = "#84a98c";
     c.lineWidth = 5;
     c.beginPath(); c.moveTo(302, 136); c.quadraticCurveTo(265, 78, 232, 62); c.stroke();
@@ -1113,7 +1233,6 @@ export function createSampleDataUrl(kind) {
     c.fillStyle = "#e9c46a";
     c.beginPath(); c.arc(312, 52, 16, 0, Math.PI * 2); c.fill();
 
-    // Oranges in foreground
     const orange1 = c.createRadialGradient(392, 346, 6, 405, 360, 42);
     orange1.addColorStop(0, "#ffd166");
     orange1.addColorStop(0.6, "#f77f00");
