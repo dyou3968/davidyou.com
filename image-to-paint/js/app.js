@@ -1,11 +1,11 @@
 import {
   SUNSET_EXAMPLE_BRUSH,
-  TUTORIAL_SNIPPETS,
   parseBrushScript,
   toBrushScript,
 } from "./dsl.js";
 import {
   BrushRenderer,
+  MICRO_POLISH_LAYER,
   PAINT_LAYERS,
   POLISH_LAYER,
   PainterSession,
@@ -16,12 +16,12 @@ import {
   planGeminiRound,
 } from "./painter.js";
 
-const SETTINGS_KEY = "image_to_paint_settings_v2";
+const SETTINGS_KEY = "image_to_paint_settings_v3";
 
 const DEFAULT_SETTINGS = {
   planner: "greedy",
   quality: "complete",
-  targetSimilarity: 97.2,
+  targetSimilarity: 99.0,
   saliencyBoost: 1.6,
   medium: "oil",
   maxWidth: 640,
@@ -31,6 +31,9 @@ const DEFAULT_SETTINGS = {
   model: "gemini-4-hydrogen",
   stylePrompt: "",
 };
+
+const MOON_ICON_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
+const SUN_ICON_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>`;
 
 function loadSettings() {
   try {
@@ -76,7 +79,7 @@ function formatCmdBanner(cmd) {
     gallery: [],
     heroStarted: false,
     tutorialSnapshots: null,
-    viewMode: "canvas",
+    viewMode: "side",
   };
 
   // Navigation & Topbar
@@ -93,7 +96,6 @@ function formatCmdBanner(cmd) {
     settings: document.getElementById("nav-settings"),
   };
   const themeToggleBtn = document.getElementById("theme-toggle-btn");
-  const navStatusPill = document.getElementById("nav-status-pill");
 
   // Home
   const heroCanvas = document.getElementById("hero-demo-canvas");
@@ -104,13 +106,7 @@ function formatCmdBanner(cmd) {
   const tutorialScrubber = document.getElementById("tutorial-layer-scrubber");
   const tutorialLayersCanvas = document.getElementById("tutorial-layers-canvas");
   const tutorialLayerReadout = document.getElementById("tutorial-layer-readout");
-  const tutorialCanvas = document.getElementById("tutorial-canvas");
-  const tutorialCode = document.getElementById("tutorial-code");
-  const tutorialRunBtn = document.getElementById("tutorial-run-btn");
-  const tutorialClearBtn = document.getElementById("tutorial-clear-btn");
-  const tutorialStatus = document.getElementById("tutorial-status");
   const tutorialTryStilllifeBtn = document.getElementById("tutorial-try-stilllife-btn");
-  const snippetBtns = document.querySelectorAll(".snippet-bar button[data-snippet]");
 
   // Picker
   const newPicker = document.getElementById("new-picker");
@@ -137,6 +133,7 @@ function formatCmdBanner(cmd) {
 
   const stageGrid = document.getElementById("stage-grid");
   const targetPanel = document.getElementById("target-panel");
+  const canvasPanel = document.getElementById("canvas-panel");
   const canvasSideHead = document.getElementById("canvas-side-head");
   const stageTarget = document.getElementById("stage-target");
   const targetDims = document.getElementById("target-dims");
@@ -207,10 +204,6 @@ function formatCmdBanner(cmd) {
     showCursor: false,
     getSpeed: () => "fast",
   });
-  const tutorialRenderer = new BrushRenderer(tutorialCanvas, {
-    showCursor: false,
-    getSpeed: () => "fast",
-  });
   const studioRenderer = new BrushRenderer(liveCanvas, {
     cursorEl: document.getElementById("brush-cursor"),
     cursorRingEl: document.getElementById("brush-cursor-ring"),
@@ -230,11 +223,20 @@ function formatCmdBanner(cmd) {
     },
   });
 
+  function getLayersForQuality(qualityKey) {
+    const preset = QUALITY_PRESETS[qualityKey] || QUALITY_PRESETS.complete;
+    const layers = [...PAINT_LAYERS];
+    if (preset.polishStrokes > 0) layers.push(POLISH_LAYER);
+    if (preset.microStrokes > 0) layers.push(MICRO_POLISH_LAYER);
+    return layers;
+  }
+
   // --- Theme & Settings Sync ---
   function applySettingsToUi() {
     const s = state.settings;
     document.documentElement.dataset.theme = s.theme;
-    themeToggleBtn.textContent = s.theme === "light" ? "Dark" : "Light";
+    themeToggleBtn.innerHTML = s.theme === "light" ? MOON_ICON_SVG : SUN_ICON_SVG;
+    themeToggleBtn.title = s.theme === "light" ? "Switch to Dark Gallery" : "Switch to Warm Atelier";
     studioRenderer.showCursor = s.showCursor;
 
     studioQuality.value = s.quality;
@@ -267,7 +269,7 @@ function formatCmdBanner(cmd) {
     applySettingsToUi();
   }
 
-  // --- Tutorial 5-Layer Interactive Scrubber ---
+  // --- Tutorial 6-Stage Interactive Scrubber ---
   function ensureTutorialSnapshots() {
     if (state.tutorialSnapshots) return;
     const w = 480;
@@ -278,8 +280,7 @@ function formatCmdBanner(cmd) {
       const tCan = document.createElement("canvas");
       tCan.width = w;
       tCan.height = h;
-      const tCtx = tCan.getContext("2d", { willReadFrequently: true });
-      tCtx.drawImage(img, 0, 0, w, h);
+      tCan.getContext("2d", { willReadFrequently: true }).drawImage(img, 0, 0, w, h);
 
       const workCan = document.createElement("canvas");
       workCan.width = w;
@@ -288,12 +289,13 @@ function formatCmdBanner(cmd) {
       renderer.clear("#FFFFFF");
 
       const session = new PainterSession(tCan, workCan, 1.6);
-      const budgets = [30, 50, 80, 120, 180];
+      const stageLayers = [...PAINT_LAYERS, POLISH_LAYER];
+      const budgets = [32, 55, 95, 160, 260, 420];
       const snaps = [];
 
       const runSync = async () => {
-        for (let i = 0; i < PAINT_LAYERS.length; i++) {
-          const layer = PAINT_LAYERS[i];
+        for (let i = 0; i < stageLayers.length; i++) {
+          const layer = stageLayers[i];
           if (i > 0) session.syncFromCanvas(workCan);
           const prog = session.planLayer(layer, budgets[i], "oil");
           await renderer.executeProgram(prog, layer.name);
@@ -314,12 +316,12 @@ function formatCmdBanner(cmd) {
     img.src = sampleUrl;
   }
 
-  function renderTutorialScrubberFrame(layerNum) {
+  function renderTutorialScrubberFrame(stageNum) {
     if (!state.tutorialSnapshots) return;
-    const idx = Math.max(0, Math.min(state.tutorialSnapshots.length - 1, layerNum - 1));
+    const idx = Math.max(0, Math.min(state.tutorialSnapshots.length - 1, stageNum - 1));
     const snap = state.tutorialSnapshots[idx];
     tutorialLayersCanvas.getContext("2d").putImageData(snap.imageData, 0, 0);
-    tutorialLayerReadout.textContent = `Layer ${snap.layer.id}: ${snap.layer.name} (${snap.similarity.toFixed(1)}% match • ${snap.strokes} strokes)`;
+    tutorialLayerReadout.textContent = `Stage ${snap.layer.id}: ${snap.layer.name} (${snap.similarity.toFixed(1)}% match • ${snap.strokes} strokes)`;
   }
 
   // --- Hash Router ---
@@ -359,8 +361,8 @@ function formatCmdBanner(cmd) {
   }
 
   // --- Studio Layer Stack & View Modes ---
-  function buildLayerList(includePolish = false) {
-    const layers = includePolish ? [...PAINT_LAYERS, POLISH_LAYER] : [...PAINT_LAYERS];
+  function buildLayerList(qualityKey) {
+    const layers = getLayersForQuality(qualityKey);
     layerList.innerHTML = layers
       .map(
         (l) => `
@@ -389,8 +391,6 @@ function formatCmdBanner(cmd) {
   function setStatus(label, kind = "") {
     statusBadge.textContent = label;
     statusBadge.className = "badge" + (kind ? ` ${kind}` : "");
-    navStatusPill.textContent = label;
-    navStatusPill.className = "badge" + (kind ? ` ${kind}` : "");
   }
 
   function showStudioError(msg) {
@@ -434,12 +434,14 @@ function formatCmdBanner(cmd) {
       stageGrid.style.display = "grid";
       stageGrid.className = "stage-side-grid";
       targetPanel.style.display = "block";
+      canvasPanel.className = "side-card";
       canvasSideHead.style.display = "flex";
     } else {
       revealCard.style.display = "none";
       stageGrid.style.display = "block";
       stageGrid.className = "canvas-mat";
       targetPanel.style.display = "none";
+      canvasPanel.className = "";
       canvasSideHead.style.display = "none";
     }
   }
@@ -474,11 +476,13 @@ function formatCmdBanner(cmd) {
       newPicker.style.display = "none";
       newStudio.style.display = "flex";
       startBtn.disabled = false;
-      buildLayerList(QUALITY_PRESETS[state.settings.quality]?.polishStrokes > 0);
+      const layers = getLayersForQuality(state.settings.quality);
+      buildLayerList(state.settings.quality);
       setStatus("Ready");
-      metricLayer.textContent = "0 / 5";
+      metricLayer.textContent = `0 / ${layers.length}`;
       metricSimilarity.textContent = "--";
       metricPsnr.textContent = "--";
+      setViewMode(state.viewMode);
       syncRevealImages();
     };
     img.onerror = () => showStudioError("Could not decode the selected image.");
@@ -544,8 +548,8 @@ function formatCmdBanner(cmd) {
 
     const preset = QUALITY_PRESETS[state.settings.quality] || QUALITY_PRESETS.complete;
     const targetSim = Number(state.settings.targetSimilarity) || preset.targetSimilarity;
-    const usePolish = preset.polishStrokes > 0;
-    buildLayerList(usePolish);
+    const layers = getLayersForQuality(state.settings.quality);
+    buildLayerList(state.settings.quality);
 
     const isGemini = state.settings.planner === "gemini";
 
@@ -592,18 +596,21 @@ function formatCmdBanner(cmd) {
         }
       } else {
         const session = new PainterSession(targetCanvas, liveCanvas, state.settings.saliencyBoost);
-        const layers = usePolish ? [...PAINT_LAYERS, POLISH_LAYER] : [...PAINT_LAYERS];
 
         for (let idx = 0; idx < layers.length; idx++) {
           if (studioRenderer.aborted) break;
           const layerDef = layers[idx];
 
-          if (layerDef.id === 6 && metrics.similarity_pct >= targetSim) {
+          if (layerDef.id >= 6 && metrics.similarity_pct >= targetSim) {
             updateLayerRow(layerDef.id, "Skipped", `${metrics.similarity_pct.toFixed(1)}% reached`, "done");
-            break;
+            continue;
           }
 
-          const budget = layerDef.id === 6 ? preset.polishStrokes : preset.layerStrokes[idx];
+          let budget = 0;
+          if (layerDef.id === 6) budget = preset.polishStrokes;
+          else if (layerDef.id === 7) budget = preset.microStrokes;
+          else budget = preset.layerStrokes[idx];
+
           metricLayer.textContent = `${layerDef.id} / ${layers.length}`;
           updateLayerRow(layerDef.id, "Planning...", `${budget} max`, "active");
           setStatus(`Layer ${layerDef.id}: ${layerDef.name}`, "running");
@@ -611,7 +618,41 @@ function formatCmdBanner(cmd) {
           await new Promise((resolve) => requestAnimationFrame(resolve));
           if (idx > 0) session.syncFromCanvas(liveCanvas);
 
+          if (layerDef.micro) {
+            const passCount = 3;
+            const passBudget = Math.ceil(budget / passCount);
+            let totalMicro = 0;
+            for (let p = 0; p < passCount; p++) {
+              if (studioRenderer.aborted || metrics.similarity_pct >= targetSim) break;
+              if (p > 0) session.syncFromCanvas(liveCanvas);
+              const remaining = Math.min(passBudget, budget - totalMicro);
+              if (remaining <= 0) break;
+              const prog = session.planMicroLayer(layerDef, remaining, targetSim, state.settings.medium);
+              if (!prog.strokeCount) break;
+              const scriptPart = toBrushScript(prog, `Layer ${layerDef.id}.${p + 1}: ${layerDef.name}`);
+              if (scriptPart) codeEditor.value += (codeEditor.value ? "\n" : "") + scriptPart;
+              totalMicro += prog.strokeCount;
+              updateLayerRow(layerDef.id, "Polishing...", `${totalMicro} strokes`, "active");
+              await studioRenderer.executeProgram(prog, `Layer ${layerDef.id}: ${layerDef.name}`);
+              if (studioRenderer.aborted) break;
+              metrics = computeMetricsAndHeatmap(targetCanvas, liveCanvas, diffCanvas);
+            }
+            codeEditor.scrollTop = codeEditor.scrollHeight;
+            metricSimilarity.textContent = `${metrics.similarity_pct.toFixed(1)}%`;
+            metricPsnr.textContent = `${metrics.psnr.toFixed(1)} dB`;
+            worstRegionsLabel.textContent = `Highest error regions: ${metrics.worst_regions.join(", ")}`;
+            updateLayerRow(
+              layerDef.id,
+              "Done",
+              `${totalMicro} strokes • ${metrics.similarity_pct.toFixed(1)}%`,
+              "done",
+            );
+            syncRevealImages();
+            continue;
+          }
+
           const program = session.planLayer(layerDef, budget, state.settings.medium);
+
           const script = toBrushScript(program, `Layer ${layerDef.id}: ${layerDef.name}`);
           if (script) {
             codeEditor.value += (codeEditor.value ? "\n" : "") + script;
@@ -702,30 +743,6 @@ function formatCmdBanner(cmd) {
   tutorialScrubber.addEventListener("input", () => {
     renderTutorialScrubberFrame(parseInt(tutorialScrubber.value, 10));
   });
-  tutorialCode.value = TUTORIAL_SNIPPETS.full;
-  snippetBtns.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      tutorialCode.value = TUTORIAL_SNIPPETS[btn.dataset.snippet] || TUTORIAL_SNIPPETS.full;
-    });
-  });
-  tutorialRunBtn.addEventListener("click", async () => {
-    tutorialRenderer.abort();
-    tutorialRenderer.resetControls();
-    tutorialRenderer.clear("#FFFFFF");
-    tutorialStatus.textContent = "Painting...";
-    try {
-      const prog = parseBrushScript(tutorialCode.value);
-      await tutorialRenderer.executeProgram(prog, "Tutorial");
-      tutorialStatus.textContent = `Done (${prog.commands.length} commands)`;
-    } catch (err) {
-      tutorialStatus.textContent = `Error: ${err.message}`;
-    }
-  });
-  tutorialClearBtn.addEventListener("click", () => {
-    tutorialRenderer.abort();
-    tutorialRenderer.clear("#FFFFFF");
-    tutorialStatus.textContent = "Cleared";
-  });
   tutorialTryStilllifeBtn.addEventListener("click", () => {
     window.location.hash = "#new";
     openImageInStudio(createSampleDataUrl("stilllife"));
@@ -767,7 +784,8 @@ function formatCmdBanner(cmd) {
     newPicker.style.display = "none";
     newStudio.style.display = "flex";
     resizeStudioCanvases(640, 480);
-    buildLayerList(false);
+    buildLayerList(state.settings.quality);
+    setViewMode("canvas");
     codeEditor.value = SUNSET_EXAMPLE_BRUSH;
     startBtn.disabled = !state.targetImage;
     inspectorTabBtns.forEach((b) => b.classList.toggle("active", b.dataset.tab === "code"));
@@ -808,7 +826,7 @@ function formatCmdBanner(cmd) {
 
   studioQuality.addEventListener("change", () => {
     updateSetting("quality", studioQuality.value);
-    buildLayerList(QUALITY_PRESETS[studioQuality.value]?.polishStrokes > 0);
+    buildLayerList(studioQuality.value);
   });
   studioSpeed.addEventListener("change", () => updateSetting("speed", studioSpeed.value));
   studioPlanner.addEventListener("change", () => updateSetting("planner", studioPlanner.value));
@@ -890,7 +908,6 @@ function formatCmdBanner(cmd) {
 
   // Init
   applySettingsToUi();
-  tutorialRenderer.clear("#FFFFFF");
-  setViewMode("canvas");
+  setViewMode("side");
   handleHashChange();
 })();

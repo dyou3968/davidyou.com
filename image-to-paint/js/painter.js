@@ -1,7 +1,8 @@
-// High-fidelity 5-layer paint-to-completion engine:
+// High-fidelity multi-layer paint-to-completion engine:
 // 1. Perceptual redmean color distance + edge/detail saliency weighting
 // 2. Scale-matched 2D integral-image error + Top-K candidate search with adaptive shrinking
 // 3. Closed-form least-squares optimal paint color (c*) over each stroke's alpha footprint
+// 4. Fast 8x8 tile-indexed micro-completion layer for near pixel-level mirroring
 
 import {
   clamp01,
@@ -21,11 +22,22 @@ export const PAINT_LAYERS = [
 
 export const POLISH_LAYER = {
   id: 6,
-  name: "Completion Polish",
-  sizeMax: 3.6,
-  sizeMin: 2.0,
+  name: "Finishing Polish",
+  sizeMax: 8.5,
+  sizeMin: 3.2,
   defaultBrush: "round",
   fillBg: false,
+  micro: false,
+};
+
+export const MICRO_POLISH_LAYER = {
+  id: 7,
+  name: "Pixel-Fine Finishing",
+  sizeMax: 4.2,
+  sizeMin: 1.7,
+  defaultBrush: "round",
+  fillBg: false,
+  micro: true,
 };
 
 export const QUALITY_PRESETS = {
@@ -33,19 +45,22 @@ export const QUALITY_PRESETS = {
     label: "Quick Sketch",
     layerStrokes: [35, 50, 70, 95, 110],
     polishStrokes: 0,
-    targetSimilarity: 91.0,
+    microStrokes: 0,
+    targetSimilarity: 91.5,
   },
   full: {
     label: "Full Painting",
-    layerStrokes: [50, 85, 140, 220, 320],
-    polishStrokes: 180,
-    targetSimilarity: 95.5,
+    layerStrokes: [50, 85, 140, 220, 340],
+    polishStrokes: 550,
+    microStrokes: 2400,
+    targetSimilarity: 97.8,
   },
   complete: {
     label: "Complete Masterpiece",
-    layerStrokes: [60, 110, 210, 380, 620],
-    polishStrokes: 520,
-    targetSimilarity: 97.2,
+    layerStrokes: [60, 110, 210, 420, 750],
+    polishStrokes: 1400,
+    microStrokes: 9000,
+    targetSimilarity: 99.0,
   },
 };
 
@@ -63,11 +78,11 @@ const GRID_NAMES = [
 ];
 
 const SPEED_CONFIG = {
-  cinematic: { pxPerFrame: 4, maxBatch: 1 },
-  normal: { pxPerFrame: 14, maxBatch: 1 },
-  fast: { pxPerFrame: 38, maxBatch: 4 },
-  turbo: { pxPerFrame: 95, maxBatch: 14 },
-  instant: { pxPerFrame: 999999, maxBatch: 9999 },
+  cinematic: { pxPerFrame: 4, maxBatch: 1, microBatch: 1 },
+  normal: { pxPerFrame: 14, maxBatch: 1, microBatch: 3 },
+  fast: { pxPerFrame: 38, maxBatch: 4, microBatch: 24 },
+  turbo: { pxPerFrame: 95, maxBatch: 14, microBatch: 65 },
+  instant: { pxPerFrame: 999999, maxBatch: 9999, microBatch: 9999 },
 };
 
 export function fitDimensions(origW, origH, maxW = 640, maxH = 480) {
@@ -207,7 +222,6 @@ export class PainterSession {
     this.errMap = new Float32Array(this.w * this.h);
     this.integralErr = new Float64Array((this.w + 1) * (this.h + 1));
 
-    // Precompute luminance gradients + edge/detail saliency weights
     const len = this.w * this.h;
     const gray = new Float32Array(len);
     for (let i = 0; i < len; i++) {
@@ -256,6 +270,20 @@ export class PainterSession {
         this.simData[p + 2],
       );
     }
+  }
+
+  _currentSimPct() {
+    const len = this.w * this.h;
+    let sumAbs = 0;
+    for (let i = 0; i < len; i++) {
+      const p = i * 4;
+      sumAbs +=
+        Math.abs(this.targetData[p] - this.simData[p]) +
+        Math.abs(this.targetData[p + 1] - this.simData[p + 1]) +
+        Math.abs(this.targetData[p + 2] - this.simData[p + 2]);
+    }
+    const mae = sumAbs / (len * 3);
+    return Math.max(0.0, Math.min(100.0, 100.0 * (1.0 - mae / 255.0)));
   }
 
   _rebuildIntegralErr(useSaliency) {
@@ -340,7 +368,7 @@ export class PainterSession {
     if (pxPts.length === 1) {
       stamps.push({ x: pxPts[0].x, y: pxPts[0].y });
     } else {
-      const stepDist = Math.max(1.0, radius * 0.42);
+      const stepDist = Math.max(0.85, radius * 0.42);
       for (let i = 1; i < pxPts.length; i++) {
         const x0 = pxPts[i - 1].x;
         const y0 = pxPts[i - 1].y;
@@ -358,11 +386,11 @@ export class PainterSession {
     return stamps;
   }
 
-  _traceContourPoints(cx, cy, pxSize, layerId, attemptSeed, forceDab) {
-    if (forceDab || pxSize < 3.0) {
-      return [{ x: clamp01(cx / this.w), y: clamp01(cy / this.h) }];
+  _traceContourPoints(cx, cy, pxSize, layerId, attemptSeed, forceDab, maxSegs = 2) {
+    if (forceDab || pxSize < 1.35) {
+      return [{ x: clamp01((cx + 0.5) / this.w), y: clamp01((cy + 0.5) / this.h) }];
     }
-    const layerRatio = Math.max(0.18, 1.0 - (layerId - 1) * 0.16);
+    const layerRatio = Math.max(0.14, 1.0 - (layerId - 1) * 0.15);
     const lengthPx = Math.max(pxSize * 1.35, Math.min(this.w, this.h) * 0.12 * layerRatio);
     let tx = -this.gy[cy * this.w + cx];
     let ty = this.gx[cy * this.w + cx];
@@ -376,7 +404,9 @@ export class PainterSession {
       ty /= norm;
     }
 
-    const stepLen = Math.max(2.2, lengthPx / 3.0);
+    const stepLen = layerId >= 6
+      ? Math.max(1.2, pxSize * 1.45)
+      : Math.max(1.4, lengthPx / (maxSegs + 1));
     const cp = (cy * this.w + cx) * 4;
     const tr0 = this.targetData[cp];
     const tg0 = this.targetData[cp + 1];
@@ -391,12 +421,12 @@ export class PainterSession {
     let fy = cy;
     let fcx = tx;
     let fcy = ty;
-    for (let s = 0; s < 2; s++) {
+    for (let s = 0; s < maxSegs; s++) {
       const nx = Math.max(0, Math.min(this.w - 1, fx + fcx * stepLen));
       const ny = Math.max(0, Math.min(this.h - 1, fy + fcy * stepLen));
       const ix = Math.round(nx);
       const iy = Math.round(ny);
-      if (colorDist(ix, iy) > 38.0) break;
+      if (colorDist(ix, iy) > 34.0) break;
       forwardPts.push({ x: nx, y: ny });
       fx = nx;
       fy = ny;
@@ -412,27 +442,23 @@ export class PainterSession {
     const backwardPts = [];
     let bx = cx;
     let by = cy;
-    for (let s = 0; s < 2; s++) {
+    for (let s = 0; s < maxSegs; s++) {
       const nx = Math.max(0, Math.min(this.w - 1, bx - tx * stepLen));
       const ny = Math.max(0, Math.min(this.h - 1, by - ty * stepLen));
       const ix = Math.round(nx);
       const iy = Math.round(ny);
-      if (colorDist(ix, iy) > 38.0) break;
+      if (colorDist(ix, iy) > 34.0) break;
       backwardPts.push({ x: nx, y: ny });
       bx = nx;
       by = ny;
     }
 
     const orderedPx = [...backwardPts.reverse(), { x: cx, y: cy }, ...forwardPts];
-    return orderedPx.map((p) => ({ x: clamp01(p.x / this.w), y: clamp01(p.y / this.h) }));
+    return orderedPx.map((p) => ({ x: clamp01((p.x + 0.5) / this.w), y: clamp01((p.y + 0.5) / this.h) }));
   }
 
-  /**
-   * Closed-form least-squares optimal color c* + exact perceptual ΔE evaluation
-   * over the candidate stroke's tight bounding box.
-   */
   _evaluateCandidate(points, pxSize, opacity, isSoft, useSaliency) {
-    const radius = Math.max(0.8, pxSize / 2);
+    const radius = Math.max(0.6, pxSize / 2);
     const stamps = this._buildStrokeStamps(points, radius);
     let minX = this.w - 1;
     let maxX = 0;
@@ -455,25 +481,30 @@ export class PainterSession {
     const bw = maxX - minX + 1;
     const bh = maxY - minY + 1;
     const alphaMask = new Float32Array(bw * bh);
-    const r2 = radius * radius;
+    const outerR = radius + 0.5;
+    const outerR2 = outerR * outerR;
 
     for (const st of stamps) {
-      const sx0 = Math.max(minX, Math.floor(st.x - radius));
-      const sx1 = Math.min(maxX, Math.ceil(st.x + radius));
-      const sy0 = Math.max(minY, Math.floor(st.y - radius));
-      const sy1 = Math.min(maxY, Math.ceil(st.y + radius));
+      const sx0 = Math.max(minX, Math.floor(st.x - outerR));
+      const sx1 = Math.min(maxX, Math.ceil(st.x + outerR));
+      const sy0 = Math.max(minY, Math.floor(st.y - outerR));
+      const sy1 = Math.min(maxY, Math.ceil(st.y + outerR));
       for (let py = sy0; py <= sy1; py++) {
-        const dy = py - st.y;
+        const dy = py + 0.5 - st.y;
         const dy2 = dy * dy;
         const rowOff = (py - minY) * bw;
         for (let px = sx0; px <= sx1; px++) {
-          const dx = px - st.x;
+          const dx = px + 0.5 - st.x;
           const d2 = dx * dx + dy2;
-          if (d2 <= r2) {
-            let stampAlpha = opacity;
+          if (d2 <= outerR2) {
+            const dist = Math.sqrt(d2);
+            let stampAlpha;
             if (isSoft) {
-              const distNorm = Math.sqrt(d2) / radius;
+              const distNorm = Math.min(1.0, dist / radius);
               stampAlpha = opacity * Math.max(0, 1.0 - distNorm * distNorm);
+            } else {
+              const cov = Math.max(0, Math.min(1.0, radius + 0.5 - dist));
+              stampAlpha = opacity * cov;
             }
             const mIdx = rowOff + (px - minX);
             if (stampAlpha > alphaMask[mIdx]) alphaMask[mIdx] = stampAlpha;
@@ -482,7 +513,6 @@ export class PainterSession {
       }
     }
 
-    // Closed-form optimal RGB c* = sum(a_i * (target_i - (1 - a_i) * sim_i)) / sum(a_i^2)
     let numR = 0;
     let numG = 0;
     let numB = 0;
@@ -572,7 +602,7 @@ export class PainterSession {
     for (let y = jy; y < this.h; y += stride) {
       for (let x = jx; x < this.w; x += stride) {
         const err = this._boxMeanErr(x, y, halfBox);
-        if (err < 12.0) continue;
+        if (err < 10.0) continue;
         if (peaks.length >= k && err <= peaks[peaks.length - 1].err) continue;
 
         let tooClose = false;
@@ -599,6 +629,10 @@ export class PainterSession {
   }
 
   planLayer(layerDef, maxStrokes, mediumKey = "oil") {
+    if (layerDef.micro) {
+      return this.planMicroLayer(layerDef, maxStrokes, 99.5, mediumKey);
+    }
+
     const medium = BRUSH_MEDIUMS[mediumKey] || BRUSH_MEDIUMS.oil;
     const scale = this.w / 800.0;
     const commands = [];
@@ -622,7 +656,7 @@ export class PainterSession {
     for (let attempt = 0; attempt < maxAttempts && acceptedStrokes < maxStrokes; attempt++) {
       const frac = acceptedStrokes / Math.max(1, maxStrokes - 1);
       let canonSize = Number((layerDef.sizeMax - (layerDef.sizeMax - layerDef.sizeMin) * frac).toFixed(1));
-      let pxSize = Math.max(1.6, canonSize * scale);
+      let pxSize = Math.max(1.4, canonSize * scale);
       const style = layerDef.id <= 2 ? medium.earlyStyle : medium.detailStyle;
       const opacity = medium.opacity;
       const isSoft = style === "soft";
@@ -652,13 +686,12 @@ export class PainterSession {
         }
       }
 
-      // Adaptive brush shrinking if full-size stroke spilled over a boundary
-      if (!bestCand && canonSize > 3.2) {
-        const shrunkCanon = Number(Math.max(2.0, canonSize * 0.55).toFixed(1));
-        const shrunkPx = Math.max(1.4, shrunkCanon * scale);
+      if (!bestCand && canonSize > 2.6) {
+        const shrunkCanon = Number(Math.max(1.6, canonSize * 0.55).toFixed(1));
+        const shrunkPx = Math.max(1.3, shrunkCanon * scale);
         for (let pIdx = 0; pIdx < Math.min(6, peaks.length); pIdx++) {
           const pk = peaks[pIdx];
-          const dabPts = [{ x: clamp01(pk.x / this.w), y: clamp01(pk.y / this.h) }];
+          const dabPts = [{ x: clamp01((pk.x + 0.5) / this.w), y: clamp01((pk.y + 0.5) / this.h) }];
           const cand = this._evaluateCandidate(dabPts, shrunkPx, opacity, isSoft, useSaliency);
           if (cand && (!bestCand || cand.deltaErr > bestCand.deltaErr)) {
             bestCand = cand;
@@ -695,8 +728,151 @@ export class PainterSession {
     }
 
     return {
-      critique: `Layer ${layerDef.id} (${layerDef.name}): ${acceptedStrokes} optimal-color strokes.`,
-      plan: `Scale-matched integral peaks + c* color (${layerDef.sizeMin}-${layerDef.sizeMax}px, ${medium.label}).`,
+      critique: `Layer ${layerDef.id} (${layerDef.name}): ${acceptedStrokes} strokes.`,
+      plan: `Brush ${layerDef.sizeMin}-${layerDef.sizeMax}px.`,
+      commands,
+      strokeCount: acceptedStrokes,
+    };
+  }
+
+  /**
+   * Fast 8x8 tile-indexed micro-completion layer: locates highest-error 8x8 tiles,
+   * picks exact peak pixels inside them, traces ultra-fine strokes or dabs with c*,
+   * and incrementally refreshes only touched tiles until targetSimilarity is reached.
+   */
+  planMicroLayer(layerDef, maxStrokes, targetSimilarity = 99.0, mediumKey = "oil") {
+    const medium = BRUSH_MEDIUMS[mediumKey] || BRUSH_MEDIUMS.oil;
+    const scale = this.w / 800.0;
+    const tileCols = Math.ceil(this.w / 8);
+    const tileRows = Math.ceil(this.h / 8);
+    const tileErr = new Float32Array(tileCols * tileRows);
+
+    const recomputeTile = (tx, ty) => {
+      const x0 = tx * 8;
+      const y0 = ty * 8;
+      const x1 = Math.min(this.w, x0 + 8);
+      const y1 = Math.min(this.h, y0 + 8);
+      let sum = 0;
+      for (let py = y0; py < y1; py++) {
+        const row = py * this.w;
+        for (let px = x0; px < x1; px++) {
+          const idx = row + px;
+          sum += this.errMap[idx] * this.saliency[idx];
+        }
+      }
+      tileErr[ty * tileCols + tx] = sum;
+    };
+
+    for (let ty = 0; ty < tileRows; ty++) {
+      for (let tx = 0; tx < tileCols; tx++) {
+        recomputeTile(tx, ty);
+      }
+    }
+
+    const commands = [];
+    let lastColor = null;
+    let lastSize = null;
+    let lastStyle = null;
+    let acceptedStrokes = 0;
+    const tileCooldown = new Int32Array(tileCols * tileRows);
+
+    for (let step = 0; step < maxStrokes * 1.35 && acceptedStrokes < maxStrokes; step++) {
+      if (acceptedStrokes > 0 && acceptedStrokes % 160 === 0) {
+        if (this._currentSimPct() >= targetSimilarity) break;
+      }
+
+      // Find highest-error tile not on cooldown
+      let bestTile = -1;
+      let bestTileErr = 4.0;
+      for (let t = 0; t < tileErr.length; t++) {
+        if (tileCooldown[t] > step) continue;
+        if (tileErr[t] > bestTileErr) {
+          bestTileErr = tileErr[t];
+          bestTile = t;
+        }
+      }
+      if (bestTile === -1) break;
+
+      const tx = bestTile % tileCols;
+      const ty = Math.floor(bestTile / tileCols);
+      const x0 = tx * 8;
+      const y0 = ty * 8;
+      const x1 = Math.min(this.w, x0 + 8);
+      const y1 = Math.min(this.h, y0 + 8);
+
+      let bestX = x0;
+      let bestY = y0;
+      let peakErr = -1;
+      for (let py = y0; py < y1; py++) {
+        const row = py * this.w;
+        for (let px = x0; px < x1; px++) {
+          const idx = row + px;
+          const e = this.errMap[idx] * this.saliency[idx];
+          if (e > peakErr) {
+            peakErr = e;
+            bestX = px;
+            bestY = py;
+          }
+        }
+      }
+      if (peakErr < 4.0) {
+        tileErr[bestTile] = 0;
+        continue;
+      }
+
+      const frac = acceptedStrokes / Math.max(1, maxStrokes - 1);
+      const canonSize = Number((layerDef.sizeMax - (layerDef.sizeMax - layerDef.sizeMin) * frac).toFixed(2));
+      const pxSize = Math.max(1.15, canonSize * scale);
+      const opacity = mediumKey === "watercolor" ? 0.85 : 1.0;
+      const style = "round";
+
+      const pts = this._traceContourPoints(bestX, bestY, pxSize, layerDef.id, step, medium.forceDab, 2);
+      let cand = this._evaluateCandidate(pts, pxSize, opacity, false, true);
+      let chosenSize = canonSize;
+
+      if (!cand) {
+        chosenSize = 1.55;
+        const dabPts = [{ x: clamp01((bestX + 0.5) / this.w), y: clamp01((bestY + 0.5) / this.h) }];
+        cand = this._evaluateCandidate(dabPts, Math.max(1.15, chosenSize * scale), 1.0, false, true);
+      }
+
+      if (!cand) {
+        tileCooldown[bestTile] = step + 10;
+        continue;
+      }
+
+      this._commitCandidate(cand);
+      acceptedStrokes++;
+
+      const tx0 = Math.floor(cand.minX / 8);
+      const tx1 = Math.floor(cand.maxX / 8);
+      const ty0 = Math.floor(cand.minY / 8);
+      const ty1 = Math.floor(cand.maxY / 8);
+      for (let rty = ty0; rty <= ty1; rty++) {
+        for (let rtx = tx0; rtx <= tx1; rtx++) {
+          recomputeTile(rtx, rty);
+        }
+      }
+
+      if (cand.colorHex !== lastColor) {
+        commands.push({ op: "set_color", color: cand.colorHex });
+        lastColor = cand.colorHex;
+      }
+      if (lastSize !== chosenSize || lastStyle !== style) {
+        commands.push({ op: "set_brush", size: chosenSize, opacity, style });
+        lastSize = chosenSize;
+        lastStyle = style;
+      }
+      if (cand.points.length === 1) {
+        commands.push({ op: "dab", x: cand.points[0].x, y: cand.points[0].y });
+      } else {
+        commands.push({ op: "stroke", points: cand.points });
+      }
+    }
+
+    return {
+      critique: `Layer ${layerDef.id} (${layerDef.name}): ${acceptedStrokes} fine strokes.`,
+      plan: `Ultra-fine detail completion (${layerDef.sizeMin}-${layerDef.sizeMax}px).`,
       commands,
       strokeCount: acceptedStrokes,
     };
@@ -806,7 +982,7 @@ export class BrushRenderer {
   stamp(x, y, angle) {
     const scale = this.canvas.width / 800.0;
     const pxSize = Math.max(1.0, this.brush.size * scale);
-    const radius = Math.max(0.5, pxSize / 2);
+    const radius = Math.max(0.65, pxSize / 2);
     const isEraser = this.brush.style === "eraser";
     const rgb = hexToRgb(isEraser ? "#FFFFFF" : this.brush.color);
     const colorStr = `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})`;
@@ -860,7 +1036,7 @@ export class BrushRenderer {
     const angle = Math.atan2(dy, dx);
     const scale = this.canvas.width / 800.0;
     const pxSize = Math.max(1.0, this.brush.size * scale);
-    const step = Math.max(0.9, pxSize * (this.brush.style === "soft" ? 0.18 : 0.22));
+    const step = Math.max(0.85, pxSize * (this.brush.style === "soft" ? 0.18 : 0.22));
     const steps = Math.max(1, Math.ceil(dist / step));
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
@@ -925,6 +1101,7 @@ export class BrushRenderer {
       const cmd = commands[i];
       const speedKey = this.getSpeed();
       const cfg = SPEED_CONFIG[speedKey] || SPEED_CONFIG.fast;
+      const batchLimit = this.brush.size <= 3.0 ? cfg.microBatch : cfg.maxBatch;
 
       if (this.onCommand) this.onCommand(cmd, i, total, label);
 
@@ -952,7 +1129,7 @@ export class BrushRenderer {
         if (this.onStroke) this.onStroke(this.strokeCount);
         if (cfg.pxPerFrame < 99999) {
           frameBatch++;
-          if (frameBatch >= cfg.maxBatch) {
+          if (frameBatch >= batchLimit) {
             frameBatch = 0;
             await this._nextFrame();
           }
@@ -963,7 +1140,7 @@ export class BrushRenderer {
           x: pt.x * this.canvas.width,
           y: pt.y * this.canvas.height,
         }));
-        const isSmallFast = cfg.maxBatch > 1 && this.brush.size <= 16;
+        const isSmallFast = batchLimit > 1 && this.brush.size <= 16;
         if (isSmallFast) {
           this.stamp(pxPts[0].x, pxPts[0].y, 0);
           for (let j = 1; j < pxPts.length; j++) {
@@ -972,7 +1149,7 @@ export class BrushRenderer {
           const last = pxPts[pxPts.length - 1];
           this.updateCursor(last.x, last.y, true);
           frameBatch++;
-          if (frameBatch >= cfg.maxBatch) {
+          if (frameBatch >= batchLimit) {
             frameBatch = 0;
             await this._nextFrame();
           }

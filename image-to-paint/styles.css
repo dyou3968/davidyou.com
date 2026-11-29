@@ -108,6 +108,13 @@ code {
   letter-spacing: -0.01em;
 }
 
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  height: 100%;
+}
+
 nav.app-nav {
   display: flex;
   align-items: center;
@@ -133,10 +140,23 @@ nav.app-nav a[aria-current="page"] {
   border-bottom-color: var(--accent);
 }
 
-.nav-right {
-  display: flex;
+.icon-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 8px;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+}
+.icon-btn svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* ---- Buttons, Badges, Inputs ---- */
@@ -418,14 +438,33 @@ button.compact { padding: 5px 10px; font-size: 12px; }
   line-height: 1.45;
 }
 
-.mechanism-list {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
+.stage-outline {
+  list-style: none;
   margin: 16px 0 28px;
+  padding: 0;
+  border-top: 1px solid var(--border);
 }
-@media (max-width: 760px) {
-  .mechanism-list { grid-template-columns: 1fr; }
+.stage-outline li {
+  display: grid;
+  grid-template-columns: 190px 1fr;
+  gap: 16px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+  align-items: baseline;
+}
+@media (max-width: 640px) {
+  .stage-outline li { grid-template-columns: 1fr; gap: 4px; }
+}
+.stage-outline .stage-name {
+  font-family: var(--serif);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+.stage-outline .stage-desc {
+  font-size: 14px;
+  color: var(--muted);
+  line-height: 1.55;
 }
 
 /* ---- New Image Picker ---- */

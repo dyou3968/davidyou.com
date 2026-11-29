@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Image to Paint — David You</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M18.5 2.5a2.1 2.1 0 0 1 3 3L10 17l-4 1 1-4L18.5 2.5z' fill='%238a4b2a'/%3E%3C/svg%3E" />
-  <meta name="description" content="Insert any image and watch a virtual paintbrush recreate it to completion layer by layer via text-to-code brush instructions." />
+  <meta name="description" content="Upload any photo and watch a virtual paintbrush recreate it stroke by stroke to completion." />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -15,16 +15,14 @@
       <h1 class="app-title">Image to Paint</h1>
     </div>
 
-    <nav class="app-nav" aria-label="App Pages">
-      <a id="nav-home" href="#home">Home</a>
-      <a id="nav-tutorial" href="#tutorial">Tutorial</a>
-      <a id="nav-new" href="#new">New Image</a>
-      <a id="nav-settings" href="#settings">Settings</a>
-    </nav>
-
-    <div class="nav-right">
-      <button id="theme-toggle-btn" class="compact" type="button" title="Toggle studio theme">Dark</button>
-      <span id="nav-status-pill" class="badge">Ready</span>
+    <div class="topbar-right">
+      <nav class="app-nav" aria-label="App Pages">
+        <a id="nav-home" href="#home">Home</a>
+        <a id="nav-tutorial" href="#tutorial">Tutorial</a>
+        <a id="nav-new" href="#new">New Image</a>
+        <a id="nav-settings" href="#settings">Settings</a>
+      </nav>
+      <button id="theme-toggle-btn" class="icon-btn" type="button" aria-label="Toggle theme" title="Switch theme"></button>
     </div>
   </header>
 
@@ -35,19 +33,18 @@
         <div>
           <h2>Every picture, painted stroke by stroke.</h2>
           <p>
-            Drop in any photograph or illustration and watch a virtual paintbrush reconstruct it
-            from a broad underpainting wash to crisp micro-details — emitting readable
-            <code>.brush</code> code that you can inspect, edit, and replay.
+            Drop in any photograph or illustration and watch a virtual paintbrush build the painting
+            from a soft background wash to fine finishing details until it mirrors your image.
           </p>
           <div class="hero-actions">
             <a id="home-cta-new" class="btn primary" href="#new">Open Studio</a>
-            <a id="home-cta-tutorial" class="btn" href="#tutorial">Interactive Tutorial</a>
+            <a id="home-cta-tutorial" class="btn" href="#tutorial">How It Works</a>
           </div>
         </div>
 
         <div class="museum-frame">
           <div class="museum-frame-head">
-            <span>Live Demo &mdash; <code>sunset_hills.brush</code></span>
+            <span>Live Painting Preview</span>
             <button id="hero-replay-btn" class="compact" type="button">Replay</button>
           </div>
           <canvas id="hero-demo-canvas" width="480" height="360"></canvas>
@@ -56,19 +53,19 @@
 
       <div class="editorial-strip">
         <div class="editorial-col">
-          <div class="kicker">01 / Scale-Matched Vision</div>
-          <h3>Integral-Image Error Peaks</h3>
-          <p>A 2D summed-area table matches each layer's brush diameter to broad or fine error regions and checks top-K candidates before committing.</p>
+          <div class="kicker">01 / Layered Approach</div>
+          <h3>Coarse to Fine</h3>
+          <p>Starts with a gentle background wash, blocks broad shapes, and gradually narrows down to crisp highlights and fine edges.</p>
         </div>
         <div class="editorial-col">
-          <div class="kicker">02 / Exact Pigments</div>
-          <h3>Closed-Form Optimal Color</h3>
-          <p>Instead of muddy edge averages, each stroke solves least-squares optimal RGB <code>c*</code> over its footprint and existing canvas underneath.</p>
+          <div class="kicker">02 / True Color</div>
+          <h3>Natural Blending</h3>
+          <p>Chooses paint colors that blend smoothly over what is already on the canvas, avoiding muddy outlines around details.</p>
         </div>
         <div class="editorial-col">
-          <div class="kicker">03 / Portable Text-to-Code</div>
-          <h3>Human-Readable <code>.brush</code></h3>
-          <p>Every painting produces clean <code>fill_bg</code>, <code>color</code>, <code>brush</code>, <code>stroke</code>, <code>bezier</code>, and <code>dab</code> code you can replay anytime.</p>
+          <div class="kicker">03 / Watch &amp; Export</div>
+          <h3>Live Studio</h3>
+          <p>Choose Oil, Acrylic, Watercolor, or Pointillism, adjust playback speed, compare side-by-side, and save your finished painting.</p>
         </div>
       </div>
 
@@ -82,66 +79,53 @@
   <!-- ==================== PAGE 2: TUTORIAL ==================== -->
   <section id="page-tutorial" class="page">
     <div class="reading-wrap">
-      <h2>How the Virtual Paintbrush Paints to Completion</h2>
+      <h2>How Each Painting Comes Together</h2>
       <p class="hint">
-        Scrub the layer slider below to inspect how five coarse-to-fine passes build a painting from broad atmosphere to sharp detail.
+        Just like an artist working at an easel, every image is painted in progressive stages—starting
+        with broad atmosphere and finishing with fine detail until it closely mirrors the original photo.
       </p>
 
-      <h3>1. Scrub Through the 5 Painterly Layers</h3>
+      <h3>Scrub Through the Painting Stages</h3>
       <div class="interactive-figure">
         <div class="scrubber-bar">
-          <strong style="font-size:13px;">Layer:</strong>
-          <input id="tutorial-layer-scrubber" type="range" min="1" max="5" value="5" />
-          <span id="tutorial-layer-readout" class="badge">Layer 5 / 5</span>
+          <strong style="font-size:13px;">Stage:</strong>
+          <input id="tutorial-layer-scrubber" type="range" min="1" max="6" value="6" />
+          <span id="tutorial-layer-readout" class="badge">Stage 6 / 6</span>
         </div>
         <canvas id="tutorial-layers-canvas" width="480" height="360"></canvas>
       </div>
 
-      <h3>2. Write or Edit <code>.brush</code> Code Live</h3>
-      <div class="interactive-figure">
-        <div class="sandbox-split">
-          <div>
-            <div class="snippet-bar">
-              <button class="compact" type="button" data-snippet="sky">Sky Wash</button>
-              <button class="compact" type="button" data-snippet="sun">Golden Sun</button>
-              <button class="compact" type="button" data-snippet="hills">Bezier Hills</button>
-              <button class="compact" type="button" data-snippet="full">Full Sunset</button>
-            </div>
-            <textarea id="tutorial-code" spellcheck="false"></textarea>
-            <div style="display:flex;gap:8px;margin-top:10px;">
-              <button id="tutorial-run-btn" class="primary" type="button">Run Brush Code</button>
-              <button id="tutorial-clear-btn" type="button">Clear</button>
-            </div>
-          </div>
-          <div>
-            <div class="museum-frame-head" style="margin-bottom:8px;">
-              <span>Sandbox Output</span>
-              <span id="tutorial-status" class="hint">Ready</span>
-            </div>
-            <canvas id="tutorial-canvas" width="480" height="360"></canvas>
-          </div>
-        </div>
-      </div>
-
-      <h3>3. Fidelity Under the Hood</h3>
-      <div class="mechanism-list">
-        <div class="editorial-col">
-          <div class="kicker">Perceptual Saliency</div>
-          <p>Weighted redmean color distance boosted along edges focuses detail layers on silhouettes, highlights, and fine features.</p>
-        </div>
-        <div class="editorial-col">
-          <div class="kicker">Top-K + Adaptive Shrink</div>
-          <p>Evaluates 12 spatially separated peaks per stroke and automatically shrinks brush width if a wide stroke crosses a sharp edge.</p>
-        </div>
-        <div class="editorial-col">
-          <div class="kicker">Optimal Color c*</div>
-          <p>Computes the exact least-squares pigment color for semi-transparent and soft brushes, guaranteeing monotonic error reduction.</p>
-        </div>
-      </div>
+      <h3>What Happens Behind the Scenes</h3>
+      <ul class="stage-outline">
+        <li>
+          <span class="stage-name">1. Underpainting Wash</span>
+          <span class="stage-desc">Fills the canvas with the scene&rsquo;s dominant tone and lays down broad, soft strokes to establish overall mood and lighting.</span>
+        </li>
+        <li>
+          <span class="stage-name">2. Broad Forms</span>
+          <span class="stage-desc">Blocks in the major shapes, horizon lines, and large color regions across the picture.</span>
+        </li>
+        <li>
+          <span class="stage-name">3. Midtone Structure</span>
+          <span class="stage-desc">Follows natural contours so objects, shadows, and gentle transitions begin taking recognizable form.</span>
+        </li>
+        <li>
+          <span class="stage-name">4. Edges &amp; Definition</span>
+          <span class="stage-desc">Narrows the brush to sharpen outlines, boundaries, and contrasts around the main subjects.</span>
+        </li>
+        <li>
+          <span class="stage-name">5. Fine Details &amp; Highlights</span>
+          <span class="stage-desc">Adds delicate textures, bright accents, and crisp features in areas with the richest detail.</span>
+        </li>
+        <li>
+          <span class="stage-name">6. Finishing Polish</span>
+          <span class="stage-desc">Sweeps across the canvas with ultra-fine touches until the finished painting closely mirrors your original image.</span>
+        </li>
+      </ul>
 
       <div style="display:flex;flex-wrap:wrap;gap:10px;">
         <button id="tutorial-try-stilllife-btn" class="primary" type="button">Try Sample Still Life &rarr;</button>
-        <a class="btn" href="#new">Upload Your Own Image &rarr;</a>
+        <a class="btn" href="#new">Upload Your Own Photo &rarr;</a>
       </div>
     </div>
   </section>
@@ -178,8 +162,8 @@
       </div>
 
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
-        <button id="open-code-replay-btn" type="button">Or Open Studio to Replay <code>.brush</code> Code &rarr;</button>
-        <a class="hint" href="#settings">Adjust Quality, Medium &amp; Gemini API in Settings &rarr;</a>
+        <button id="open-code-replay-btn" type="button">Or Open Studio to Replay Saved Brush Code &rarr;</button>
+        <a class="hint" href="#settings">Adjust Quality, Medium &amp; Settings &rarr;</a>
       </div>
     </div>
 
@@ -187,15 +171,15 @@
       <div class="studio-stage-col">
         <div class="stage-top-bar">
           <div class="segmented view-modes" role="tablist" aria-label="Canvas View">
-            <button type="button" data-view="canvas" class="active">Canvas</button>
+            <button type="button" data-view="side" class="active">Side-by-Side</button>
+            <button type="button" data-view="canvas">Canvas</button>
             <button type="button" data-view="split">Split</button>
-            <button type="button" data-view="side">Side-by-Side</button>
           </div>
 
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <div class="telemetry-pill">
               <span id="status-badge" class="badge">Ready</span>
-              <span>Layer <strong id="metric-layer">0 / 5</strong></span>
+              <span>Layer <strong id="metric-layer">0 / 7</strong></span>
               <span>Match <strong id="metric-similarity">--</strong></span>
               <span>PSNR <strong id="metric-psnr">--</strong></span>
               <span>Strokes <strong id="metric-strokes">0</strong></span>
@@ -207,8 +191,8 @@
         <div id="studio-error" class="error-banner"></div>
 
         <div class="canvas-center">
-          <div id="stage-grid" class="canvas-mat">
-            <div id="target-panel" class="side-card" style="display:none;">
+          <div id="stage-grid" class="stage-side-grid">
+            <div id="target-panel" class="side-card">
               <div class="side-card-head">
                 <span>Target</span>
                 <span id="target-dims">--</span>
@@ -216,8 +200,8 @@
               <img id="stage-target" alt="Target" />
             </div>
 
-            <div id="canvas-panel">
-              <div id="canvas-side-head" class="side-card-head" style="display:none;">
+            <div id="canvas-panel" class="side-card">
+              <div id="canvas-side-head" class="side-card-head">
                 <span>Painted</span>
                 <span id="canvas-dims">640 x 480</span>
               </div>
@@ -289,7 +273,7 @@
           <div class="inspector-field">
             <label for="studio-planner">Planner</label>
             <select id="studio-planner">
-              <option value="greedy">In-Browser Complete (5-Layer)</option>
+              <option value="greedy">In-Browser Complete</option>
               <option value="gemini">Gemini AI Vision</option>
             </select>
           </div>
@@ -317,7 +301,7 @@
         </div>
 
         <div id="tab-heatmap" class="inspector-pane">
-          <div class="hint">3&times;3 Error Heatmap (bright yellow = highest error)</div>
+          <div class="hint">3&times;3 Error Heatmap (bright yellow = highest difference)</div>
           <canvas id="diff-canvas" width="480" height="360"></canvas>
           <div id="worst-regions-label" class="hint"></div>
         </div>
@@ -368,24 +352,24 @@
           <div class="field">
             <label for="set-planner">Default Planner</label>
             <select id="set-planner">
-              <option value="greedy">In-Browser Complete (5-Layer)</option>
+              <option value="greedy">In-Browser Complete</option>
               <option value="gemini">Gemini AI Vision (BYO Key)</option>
             </select>
           </div>
           <div class="field">
             <label for="set-quality">Completion Quality</label>
             <select id="set-quality">
-              <option value="sketch">Quick Sketch (~360 strokes)</option>
-              <option value="full">Full Painting (~995 strokes)</option>
-              <option value="complete">Complete Masterpiece (~1,900 strokes)</option>
+              <option value="sketch">Quick Sketch</option>
+              <option value="full">Full Painting</option>
+              <option value="complete">Complete Masterpiece</option>
             </select>
           </div>
           <div class="field">
-            <label for="set-target-sim">Target Similarity <span id="set-target-sim-val">97.2%</span></label>
-            <input id="set-target-sim" type="range" min="85" max="98.5" step="0.5" value="97.2" />
+            <label for="set-target-sim">Target Similarity <span id="set-target-sim-val">99.0%</span></label>
+            <input id="set-target-sim" type="range" min="85" max="99.5" step="0.5" value="99.0" />
           </div>
           <div class="field">
-            <label for="set-saliency">Detail Saliency Boost <span id="set-saliency-val">1.6x</span></label>
+            <label for="set-saliency">Detail Focus <span id="set-saliency-val">1.6x</span></label>
             <input id="set-saliency" type="range" min="0" max="2.5" step="0.1" value="1.6" />
           </div>
           <div class="field">
